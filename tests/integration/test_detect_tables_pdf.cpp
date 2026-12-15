@@ -2,6 +2,8 @@
 #include "tables/detect_tables_pdf.h"
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <fstream>
+#include <iterator>
 
 using namespace parsing::detect_tables_pdf;
 
@@ -73,12 +75,31 @@ TEST_F(DetectTablesPdf, PreservesPagesAndTransformsContent) {
 }
 
 TEST_F(DetectTablesPdf, RejectsExistingOutput) {
-    process_pdf("fixture.pdf");
+    const fs::path output = "output/detect_tables_docs/fixture.pdf";
+    const std::string sentinel = "existing output must survive\n";
+    fs::create_directories(output.parent_path());
+    {
+        std::ofstream file(output, std::ios::binary);
+        file << sentinel;
+        file.close();
+        ASSERT_TRUE(file.good());
+    }
     EXPECT_THROW(process_pdf("fixture.pdf"), std::exception);
+    std::ifstream file(output, std::ios::binary);
+    ASSERT_TRUE(file.is_open());
+    EXPECT_EQ(std::string(std::istreambuf_iterator<char>(file), {}), sentinel);
 }
 
 TEST_F(DetectTablesPdf, OmitsOutputWhenNoPagesContainTables) {
-    process_pdf("fixture.pdf");
+    const fs::path output = "output/detect_tables_docs/fixture.pdf";
+    const std::string sentinel = "unrelated existing output\n";
+    fs::create_directories(output.parent_path());
+    {
+        std::ofstream file(output, std::ios::binary);
+        file << sentinel;
+        file.close();
+        ASSERT_TRUE(file.good());
+    }
     cv::Mat blank(1000, 800, CV_8UC3, cv::Scalar(255, 255, 255));
     {
         Surface pdf(cairo_pdf_surface_create("empty.pdf", 192, 240), cairo_surface_destroy);
@@ -93,6 +114,9 @@ TEST_F(DetectTablesPdf, OmitsOutputWhenNoPagesContainTables) {
     for (const auto& entry : fs::directory_iterator("output/detect_tables_docs")) {
         EXPECT_EQ(entry.path().filename(), "fixture.pdf") << "Temporary output must be removed";
     }
+    std::ifstream file(output, std::ios::binary);
+    ASSERT_TRUE(file.is_open());
+    EXPECT_EQ(std::string(std::istreambuf_iterator<char>(file), {}), sentinel);
 }
 
 } // namespace

@@ -2,6 +2,8 @@
 #include "support/working_directory.h"
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <fstream>
+#include <iterator>
 
 using namespace parsing::red_lines_pdf;
 
@@ -68,8 +70,19 @@ TEST_F(RedLinesPdf, PreservesPagesAndTransformsContent) {
 }
 
 TEST_F(RedLinesPdf, RejectsExistingOutput) {
-    process_pdf("input/fixture.pdf");
+    const fs::path output = "output/red_lines/fixture.pdf";
+    const std::string sentinel = "existing output must survive\n";
+    fs::create_directories(output.parent_path());
+    {
+        std::ofstream file(output, std::ios::binary);
+        file << sentinel;
+        file.close();
+        ASSERT_TRUE(file.good());
+    }
     EXPECT_THROW(process_pdf("input/fixture.pdf"), std::exception);
+    std::ifstream file(output, std::ios::binary);
+    ASSERT_TRUE(file.is_open());
+    EXPECT_EQ(std::string(std::istreambuf_iterator<char>(file), {}), sentinel);
 }
 
 TEST_F(RedLinesPdf, RejectsMissingInput) {

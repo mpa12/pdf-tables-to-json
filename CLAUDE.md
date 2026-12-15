@@ -59,7 +59,7 @@ composer --working-dir=bindings/php format
 cmake -DFIX=ON -P cmake/Format.cmake
 ```
 
-PHP tests use a custom runner and fake native executables; they do not prove native OCR behavior. The runner has no single-case filter. `composer --working-dir=bindings/php test:laravel` additionally requires Laravel dependencies; CI installs `laravel/framework:^12.0` before running it. PHP formatting uses Pint's Laravel preset. C++ formatting is defined by `.clang-format`; configured builds also expose `lint-cpp` and `format-cpp` targets.
+PHP tests use PHPUnit 12.5 and fake native executables; they do not prove native OCR behavior. Filter cases with `composer --working-dir=bindings/php test -- --filter testName`. Suites and bootstrap are configured in `bindings/php/phpunit.xml.dist`. `composer --working-dir=bindings/php test:laravel` additionally requires Laravel dependencies; CI installs `laravel/framework:^12.0` before running it. PHP formatting uses Pint's Laravel preset. C++ formatting is defined by `.clang-format`; configured builds also expose `lint-cpp` and `format-cpp` targets.
 
 ### CI and packaging
 

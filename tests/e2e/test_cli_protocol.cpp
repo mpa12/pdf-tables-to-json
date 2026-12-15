@@ -1,11 +1,10 @@
+#include "support/pdf_fixture.h"
 #include "support/working_directory.h"
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
-#include <cairo/cairo-pdf.h>
 #include <cerrno>
 #include <filesystem>
 #include <fstream>
-#include <memory>
 #include <stdexcept>
 #include <vector>
 #include <sys/wait.h>
@@ -16,34 +15,10 @@ namespace fs = std::filesystem;
 using Json = nlohmann::json;
 
 namespace {
-void fixture(const fs::path& pdf, bool table) {
-    const std::unique_ptr<cairo_surface_t, decltype(&cairo_surface_destroy)> surface(
-        cairo_pdf_surface_create(pdf.c_str(), table ? 600 : 144, table ? 400 : 144),
-        cairo_surface_destroy);
-    const std::unique_ptr<cairo_t, decltype(&cairo_destroy)> context(cairo_create(surface.get()),
-                                                                     cairo_destroy);
-    cairo_set_source_rgb(context.get(), 1, 1, 1);
-    cairo_paint(context.get());
-    if (table) {
-        cairo_set_source_rgb(context.get(), 0, 0, 0);
-        cairo_select_font_face(context.get(), "DejaVu Sans", CAIRO_FONT_SLANT_NORMAL,
-                               CAIRO_FONT_WEIGHT_NORMAL);
-        cairo_set_font_size(context.get(), 16);
-        cairo_move_to(context.get(), 150, 210);
-        cairo_show_text(context.get(), "FIRST");
-        cairo_set_line_width(context.get(), 1);
-        cairo_rectangle(context.get(), 50, 50, 500, 300);
-        cairo_stroke(context.get());
-    }
-    cairo_show_page(context.get());
-    ASSERT_EQ(cairo_status(context.get()), CAIRO_STATUS_SUCCESS);
-    cairo_surface_finish(surface.get());
-    ASSERT_EQ(cairo_surface_status(surface.get()), CAIRO_STATUS_SUCCESS);
-}
 
 class CliProtocol : public testing::Test {
   protected:
-    void SetUp() override { ASSERT_NO_FATAL_FAILURE(fixture(pdf, false)); }
+    void SetUp() override { ASSERT_NO_THROW(test_support::create_pdf_fixture(pdf, false)); }
 
     Json request(const fs::path& input) {
         const auto workspace = root / ("workspace-" + std::to_string(++sequence));
@@ -158,7 +133,7 @@ TEST_F(CliProtocol, RejectsInvalidWorkers) {
 
 TEST_F(CliProtocol, FastAndDebugPreserveTableData) {
     const auto table_pdf = root / "table.pdf";
-    ASSERT_NO_FATAL_FAILURE(fixture(table_pdf, true));
+    ASSERT_NO_THROW(test_support::create_pdf_fixture(table_pdf, true));
     Json fast;
     ASSERT_NO_FATAL_FAILURE(invoke("process_pdf", request(table_pdf), "", fast));
     const auto expected = Json::parse(R"([{"page": 1, "table": [["FIRST"]]}])");

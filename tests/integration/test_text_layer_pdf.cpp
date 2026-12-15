@@ -3,6 +3,8 @@
 #include <cairo/cairo-pdf.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <fstream>
+#include <iterator>
 #include <memory>
 
 using namespace parsing::text_layer_pdf;
@@ -15,10 +17,8 @@ class TextLayerMerge : public testing::Test {
   protected:
     test_support::WorkingDirectory working_directory;
     const fs::path directory = fs::current_path();
-    static constexpr size_t layer_count = 300;
 
-    void SetUp() override {
-        // Hundreds of overlays used to exceed readers' Form XObject nesting limit.
+    void create_regions(size_t layer_count) {
         SurfaceOwner layers(cairo_pdf_surface_create("dense-regions.pdf", 600, 900),
                             cairo_surface_destroy);
         ContextOwner context(cairo_create(layers.get()), cairo_destroy);
@@ -38,6 +38,9 @@ class TextLayerMerge : public testing::Test {
 };
 
 TEST_F(TextLayerMerge, PreservesAllDenseLayersAndCoordinates) {
+    // Hundreds of overlays used to exceed readers' Form XObject nesting limit.
+    constexpr size_t layer_count = 300;
+    ASSERT_NO_FATAL_FAILURE(create_regions(layer_count));
     const auto merged = merge_regions("dense-regions.pdf", layer_count, directory, "dense");
     std::unique_ptr<poppler::document> dense(poppler::document::load_from_file(merged.string()));
     ASSERT_NE(dense, nullptr);
@@ -68,10 +71,15 @@ TEST_F(TextLayerMerge, PreservesAllDenseLayersAndCoordinates) {
 }
 
 TEST_F(TextLayerMerge, RejectsEmptyMerge) {
-    EXPECT_THROW(merge_regions("dense-regions.pdf", 0, directory, "empty"), std::exception);
+    // Zero regions are rejected before the input is opened; no PDF fixture is needed.
+    EXPECT_THAT([&] { merge_regions("missing-regions.pdf", 0, directory, "empty"); },
+                testing::ThrowsMessage<std::runtime_error>(
+                    testing::StrEq("No region pages to merge.")));
+    EXPECT_TRUE(fs::is_empty(directory));
 }
 
 TEST_F(TextLayerMerge, MergesSingleAndOddLayerCounts) {
+    ASSERT_NO_FATAL_FAILURE(create_regions(3));
     for (size_t count : {size_t(1), size_t(3)}) {
         SCOPED_TRACE(count);
         const auto path =
@@ -191,7 +199,18 @@ TEST_F(TextLayerPdf, PreservesAppearanceAndAddsAlignedText) {
 }
 
 TEST_F(TextLayerPdf, RejectsOverwrite) {
-    process_pdf("fixture.pdf", "eng");
+    const fs::path output = "output/text_layer_docs/fixture.pdf";
+    const std::string sentinel = "existing output must survive\n";
+    fs::create_directories(output.parent_path());
+    {
+        std::ofstream file(output, std::ios::binary);
+        file << sentinel;
+        file.close();
+        ASSERT_TRUE(file.good());
+    }
     EXPECT_THROW(process_pdf("fixture.pdf", "eng"), std::exception);
+    std::ifstream file(output, std::ios::binary);
+    ASSERT_TRUE(file.is_open());
+    EXPECT_EQ(std::string(std::istreambuf_iterator<char>(file), {}), sentinel);
 }
 } // namespace

@@ -9,6 +9,7 @@
 
 # PHP bindings dependencies
 /bindings/php/vendor/
+/bindings/php/.phpunit.cache/
 
 # Local IDE and CMake settings
 /.idea/

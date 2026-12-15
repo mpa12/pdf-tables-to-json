@@ -2,6 +2,8 @@
 #include "support/working_directory.h"
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <fstream>
+#include <iterator>
 
 using namespace parsing::denoise_pdf;
 
@@ -64,8 +66,19 @@ TEST_F(DenoisePdf, PreservesPagesAndTransformsContent) {
 }
 
 TEST_F(DenoisePdf, RejectsExistingOutput) {
-    process_pdf("fixture.pdf");
+    const fs::path output = "output/denoise_docs/fixture.pdf";
+    const std::string sentinel = "existing output must survive\n";
+    fs::create_directories(output.parent_path());
+    {
+        std::ofstream file(output, std::ios::binary);
+        file << sentinel;
+        file.close();
+        ASSERT_TRUE(file.good());
+    }
     EXPECT_THROW(process_pdf("fixture.pdf"), std::exception);
+    std::ifstream file(output, std::ios::binary);
+    ASSERT_TRUE(file.is_open());
+    EXPECT_EQ(std::string(std::istreambuf_iterator<char>(file), {}), sentinel);
 }
 
 } // namespace

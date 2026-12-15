@@ -27,6 +27,13 @@
       "skillPath": "plugin/skills/php-pro/SKILL.md",
       "source": "Jeffallan/claude-skills",
       "sourceType": "github"
+    },
+    "phpunit": {
+      "commit": "5ff5eeacdcee98d157562d8facc6469e57033c3b",
+      "computedHash": "afc5b82317445dcf6e314494cdb72d6b4e200a16bd6fe6f5020ab62124b54d9d",
+      "skillPath": "plugins/php/skills/phpunit/SKILL.md",
+      "source": "xobotyi/cc-foundry",
+      "sourceType": "github"
     }
   },
   "version": 2
