@@ -8,7 +8,22 @@
 
 Синтетические проверки регрессий остаются рядом с соответствующим алгоритмом в `unit/`. Папка `regression/` предназначена именно для внешних документов.
 
-Регистрация тестов находится в `tests/CMakeLists.txt`. Основные labels совпадают с папками: `unit`, `integration`, `e2e`, `regression`. Дополнительные: `fast`, `pdf`, `ocr`, `tables`, `real-pdf`. OCR-тесты имеют увеличенный таймаут. Существующие имена PDF/pipeline-тестов сохранены; выделенные алгоритмы зарегистрированы отдельно.
+Тесты используют GoogleTest и GoogleMock. Регистрация отдельных кейсов через `gtest_discover_tests` находится в `tests/CMakeLists.txt`: имена CTest имеют вид `<tool>.<suite>.<case>`, а исполняемые файлы по-прежнему называются `test_<tool>`. Основные labels совпадают с папками: `unit`, `integration`, `e2e`, `regression`. Дополнительные: `fast`, `pdf`, `ocr`, `tables`, `real-pdf`. OCR-тесты имеют увеличенный таймаут.
+
+Используйте `TEST`/`TEST_F`, стандартные `EXPECT_*` и `ASSERT_*`, а для коллекций и строк — матчеры GoogleMock (`EXPECT_THAT`, `ElementsAre`, `HasSubstr` и другие). Фатальные проверки нужны перед индексированием и разыменованием. Не создавайте собственные `main()` и функции проверки условий. Временные файлы и смену рабочего каталога оформляйте через RAII, чтобы очистка выполнялась и после неудачной проверки. Реальные PDF/OCR-сценарии не заменяются моками.
+
+## Запуск
+
+Локальная сборка и проверка выполняются в Docker:
+
+```bash
+docker build --target build --progress plain -t pdf-tools:gtest-build .
+docker run --rm pdf-tools:gtest-build ctest --test-dir /build -L unit --output-on-failure
+docker run --rm pdf-tools:gtest-build ctest --test-dir /build -R '^table_extraction\.' --output-on-failure
+docker run --rm pdf-tools:gtest-build /build/bin/test_contrast --gtest_list_tests
+```
+
+Сборочный образ включает `libgtest-dev` и `libgmock-dev`; runtime-образ — нет. При `-DBUILD_TESTING=OFF` CMake не ищет GoogleTest/GoogleMock.
 
 При добавлении кейсов отделяйте проверку алгоритма от проверки PDF-обёртки. Общие fixtures выносите в `support/` по мере появления повторяющегося кода, но ожидаемые результаты оставляйте рядом с тестом.
 

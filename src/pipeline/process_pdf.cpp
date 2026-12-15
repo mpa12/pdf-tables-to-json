@@ -5,21 +5,12 @@
 #include "tables/detect_tables_pdf.h"
 #include "tables/tables_to_json.h"
 #include "ocr/text_layer_pdf.h"
-#include <nlohmann/json.hpp>
 #include <atomic>
 #include <future>
 #include <mutex>
 
 namespace parsing::process_pdf {
-namespace {
-using Json = nlohmann::ordered_json;
-struct PageResult {
-    bool kept = false;
-    std::vector<tables_to_json::Table> tables;
-};
-} // namespace
-
-void process_pdf(const fs::path& input, size_t workers) {
+ProcessingResult process_pdf(const fs::path& input, size_t workers) {
     if (input.is_absolute() || !fs::is_regular_file(input))
         throw std::runtime_error("Pass a relative path to an existing PDF file.");
     if (workers < 1 || workers > 32)
@@ -75,7 +66,8 @@ void process_pdf(const fs::path& input, size_t workers) {
                         throw std::runtime_error("Cannot initialize OCR languages: rus+eng");
                 }
                 const auto words = text_layer_pdf::recognize_image(image, *ocr);
-                results[index].tables = tables_to_json::extract_tables(words, image);
+                results[index].tables = tables_to_json::extract_tables(
+                    words, image, tables_to_json::render_dpi, &results[index].stats);
                 results[index].kept = true;
             }
         } catch (...) {
@@ -95,16 +87,23 @@ void process_pdf(const fs::path& input, size_t workers) {
         }
     }
     if (error) std::rethrow_exception(error);
-    Json tables = Json::array();
+    return results;
+}
+
+void write_result(std::ostream& out, const ProcessingResult& result) {
+    out << '[';
+    bool first = true;
     int kept = 0;
-    for (const auto& page : results) {
+    for (const auto& page : result) {
         if (!page.kept) continue;
         ++kept;
         // Match debug numbering: pages without tables were removed from its PDF.
-        for (const auto& table : page.tables) tables.push_back({{"page", kept}, {"table", table}});
+        for (const auto& table : page.tables) {
+            out << (first ? "\n" : ",\n");
+            tables_to_json::write_table(out, kept, table);
+            first = false;
+        }
     }
-    std::cout << tables.dump(2) << '\n';
-    std::cout.flush();
-    if (!std::cout) throw std::runtime_error("Cannot write JSON to stdout.");
+    out << (first ? "]\n" : "\n]\n");
 }
 } // namespace parsing::process_pdf

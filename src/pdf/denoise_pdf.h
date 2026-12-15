@@ -29,5 +29,4 @@ using pdf::Context;
 using pdf::Surface;
 void process_pdf(const fs::path& input, int max_area = default_max_area,
                  int threshold = default_threshold);
-int parse_integer(const std::string& value);
 } // namespace parsing::denoise_pdf

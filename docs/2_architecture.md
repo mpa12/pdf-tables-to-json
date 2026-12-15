@@ -30,7 +30,7 @@ CLI entry points do not own image algorithms. Tests include headers and link the
 
 Access to the shared Poppler document is serialized by a mutex. Pixel processing and recognition can run concurrently; an OCR engine is never shared between workers. Images are bounded by concurrent page work rather than total page count, but result tables remain in memory until final serialization. There is no hard memory limit: large rasters, OCR state, and high worker counts can consume substantial RAM.
 
-A worker failure sets a stop flag. All tasks are joined before propagating the exception; already-running work may finish. JSON is assembled only after successful page processing. Results are collected by source order, not completion order. Retained-page numbering advances even if a selected page ultimately yields no exportable cells.
+A worker failure sets a stop flag. All tasks are joined before propagating the exception; already-running work may finish. The core returns structured page results without publishing output. The CLI serializes them only after successful page processing, then flushes and checks stdout. Results are collected by source order, not completion order. Retained-page numbering advances even if a selected page ultimately yields no exportable cells.
 
 ## Debug pipeline
 

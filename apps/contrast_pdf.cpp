@@ -1,3 +1,4 @@
+#include "io/cli_integer.h"
 #include "io/cli_protocol.h"
 #include "pdf/contrast_pdf.h"
 
@@ -13,11 +14,8 @@ int main(int argc, char** argv) {
     try {
         int threshold = default_threshold;
         if (argc == 3) {
-            const std::string value(argv[2]);
-            if (value.empty() || value.find_first_not_of("0123456789") != std::string::npos) {
-                throw std::runtime_error("Threshold must be an integer from 0 to 255.");
-            }
-            threshold = std::stoi(value);
+            threshold = parsing::cli::parse_unsigned_decimal<int>(
+                argv[2], "Threshold must be an integer from 0 to 255.");
         }
         process_pdf(argv[1], threshold);
         return 0;

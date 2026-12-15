@@ -10,7 +10,7 @@ RUN mkdir /models && for language in rus eng; do \
 FROM debian:bookworm-slim AS build
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    g++ cmake make pkg-config libopencv-dev libpoppler-cpp-dev libcairo2-dev nlohmann-json3-dev \
+    g++ cmake make pkg-config libgtest-dev libgmock-dev libopencv-dev libpoppler-cpp-dev libcairo2-dev nlohmann-json3-dev \
     libtesseract-dev libleptonica-dev tesseract-ocr-rus tesseract-ocr-eng fonts-dejavu-core qpdf \
     && rm -rf /var/lib/apt/lists/*
 

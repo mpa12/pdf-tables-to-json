@@ -9,7 +9,7 @@ The project uses C++17 and CMake 3.16 or newer. CMake discovers OpenCV, Poppler 
 The Debian package set used by the project is:
 
 ```text
-g++ cmake make pkg-config libopencv-dev libpoppler-cpp-dev libcairo2-dev
+g++ cmake make pkg-config libgtest-dev libgmock-dev libopencv-dev libpoppler-cpp-dev libcairo2-dev
 nlohmann-json3-dev libtesseract-dev libleptonica-dev tesseract-ocr-rus
 tesseract-ocr-eng fonts-dejavu-core qpdf
 ```
@@ -22,6 +22,8 @@ cmake --build build --parallel 2
 ctest --test-dir build --output-on-failure
 ```
 
+Tests use GoogleTest and GoogleMock, with individual cases discovered by CTest. These dependencies are only required with `BUILD_TESTING=ON` (the default) and are not installed into the runtime image. See [test commands and conventions](../tests/README.md).
+
 Executables are written to `build/bin/`. Optional installation:
 
 ```sh
@@ -29,6 +31,19 @@ cmake --install build --prefix "$HOME/.local"
 ```
 
 Installation currently installs executables, not a packaged C++ SDK with exported CMake targets or installed headers. OCR needs models for the requested languages. The Dockerfile pins Russian and English `tessdata_best` models; other model versions may change recognition results. `qpdf` must be available on PATH for the standalone text-layer/debug path. The in-memory pipeline does not launch it.
+
+## Native Debian package
+
+The project builds a `pdf-tables-to-json` `.deb` package for **Ubuntu 24.04 amd64**. After downloading a package for that system:
+
+```sh
+sudo apt install ./pdf-tables-to-json_0.1.0_amd64.deb
+process_pdf documents/1.pdf
+```
+
+`apt` resolves system libraries, fonts, and Russian/English OCR models. Distribution models may differ from the pinned Docker models. Install the PHP wrapper separately and configure its binary directory as `/usr/bin`.
+
+See [building and distributing packages](11_packaging.md) for CPack commands, CI artifacts, and GitHub Releases.
 
 ## Docker
 
@@ -109,7 +124,10 @@ The containing CMake project should enable C++17. The subdirectory builds the pr
 
 int main() {
     try {
-        parsing::process_pdf::process_pdf("input.pdf", 2);
+        const auto result = parsing::process_pdf::process_pdf("input.pdf", 2);
+        parsing::process_pdf::write_result(std::cout, result);
+        std::cout.flush();
+        if (!std::cout) throw std::runtime_error("Cannot write JSON.");
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
@@ -117,7 +135,29 @@ int main() {
 }
 ```
 
-This high-level function returns `void` and writes JSON to `std::cout`; it is not an API that returns an array. File-oriented functions retain their relative-path/output-directory rules. For application-owned images and structured results, use `text_layer_pdf::recognize_image` and `tables_to_json::extract_tables`; see [architecture and contracts](2_architecture.md). These headers expose implementation helpers as well as entry points; there is no separate stable binary ABI promised here.
+This high-level function returns `ProcessingResult`, with one `PageResult` per source page (`kept`, `tables`, and extraction `stats`), and does not publish output. `write_result` serializes the retained-page result to a caller-owned stream using the same table serializer as standalone export. Callers own flushing and checking the output stream. This replaces the previous `void`/stdout API; embedding callers must explicitly serialize if they want JSON. File-oriented functions retain their relative-path/output-directory rules. For application-owned images and structured results, use `text_layer_pdf::recognize_image` and `tables_to_json::extract_tables`; see [architecture and contracts](2_architecture.md). These headers expose implementation helpers as well as entry points; there is no separate stable binary ABI promised here.
+
+## Code style checks
+
+PHP uses Laravel Pint's Laravel preset; C++ uses clang-format **14**, configured in `.clang-format`. These check formatting, not semantic bugs or type safety. Install clang-format 14 using your system package manager and PHP development dependencies with `composer --working-dir=bindings/php install`.
+
+Run checks from the repository root:
+
+```sh
+composer --working-dir=bindings/php lint
+cmake -P cmake/Format.cmake
+```
+
+Apply formatting explicitly:
+
+```sh
+composer --working-dir=bindings/php format
+cmake -DFIX=ON -P cmake/Format.cmake
+```
+
+Pint checks PHP sources, configuration, and tests, excluding `vendor` by default. The C++ script checks `.cpp` and `.h` files in `apps`, `src`, and `tests`, never build directories. It needs no configured build or PDF dependencies. If the executable is not on PATH, pass `-DCLANG_FORMAT=/path/to/clang-format-14` before `-P`.
+
+Configured builds also expose `lint-cpp` and `format-cpp` targets, for example `cmake --build build --target lint-cpp`.
 
 ## Tests
 

@@ -1,11 +1,8 @@
+#include <gtest/gtest.h>
 #include "ocr/text_layer_pdf.h"
 using namespace parsing::text_layer_pdf;
 
-void require(bool condition, const char* message) {
-    if (!condition) throw std::runtime_error(message);
-}
-
-void test_border_cleaning() {
+TEST(TextCleaning, ErasesBorderFringesWithoutChangingTextOrInputs) {
     cv::Mat source(500, 700, CV_8UC3, cv::Scalar::all(255));
     // Measured rule width excludes a ragged two-pixel fringe, as in the scan.
     line_detection::Result rules{
@@ -30,20 +27,24 @@ void test_border_cleaning() {
     const auto mask = line_detection::rasterize(short_lines, source.size());
     const auto original_mask = mask.clone();
     const auto cleaned = clean_for_ocr(source, rules, mask, {cell});
-    require(cv::norm(source, original, cv::NORM_INF) == 0, "Cleaning modified source");
-    require(cv::norm(mask, original_mask, cv::NORM_INF) == 0, "Cleaning modified cell mask");
+    EXPECT_EQ(cv::norm(source, original, cv::NORM_INF), 0) << "Cleaning modified source";
+    EXPECT_EQ(cv::norm(mask, original_mask, cv::NORM_INF), 0) << "Cleaning modified cell mask";
     for (const cv::Rect area :
          {cv::Rect(48, 45, 5, 400), cv::Rect(60, 38, 580, 5), cv::Rect(198, 155, 5, 170)})
-        require(cv::norm(cleaned(area), cv::Mat(area.size(), CV_8UC3, cv::Scalar::all(255)),
-                         cv::NORM_INF) == 0,
-                "Rule fringe survived");
+        EXPECT_EQ(cv::norm(cleaned(area), cv::Mat(area.size(), CV_8UC3, cv::Scalar::all(255)),
+                           cv::NORM_INF),
+                  0)
+            << "Rule fringe survived";
     for (const cv::Rect area : {cv::Rect(54, 80, 140, 50), cv::Rect(204, 160, 70, 50),
                                 cv::Rect(296, 196, 9, 54), cv::Rect(575, 345, 11, 46)})
-        require(cv::norm(cleaned(area), original(area), cv::NORM_INF) == 0,
-                "Adjacent text or legitimate pipe was erased");
+        EXPECT_EQ(cv::norm(cleaned(area), original(area), cv::NORM_INF), 0)
+            << "Adjacent text or legitimate pipe was erased";
     const auto no_rules = clean_for_ocr(source, {}, mask, {});
-    require(cv::norm(no_rules, original, cv::NORM_INF) == 0,
-            "Unconfirmed short strokes must remain untouched");
+    EXPECT_EQ(cv::norm(no_rules, original, cv::NORM_INF), 0)
+        << "Unconfirmed short strokes must remain untouched";
+}
+
+TEST(TextCleaning, ErasesSlantedRuleFringes) {
     // Slanted rules also need a margin, not just axis-aligned rectangles.
     cv::Mat slanted(500, 700, CV_8UC3, cv::Scalar::all(255));
     line_detection::Result slope{{{{100, 50, 107, 450}, false, -1, 2}}};
@@ -52,25 +53,19 @@ void test_border_cleaning() {
     cv::Mat gray, dark;
     cv::cvtColor(fixed, gray, cv::COLOR_RGB2GRAY);
     cv::threshold(gray, dark, 200, 255, cv::THRESH_BINARY_INV);
-    require(cv::countNonZero(dark) == 0, "Dark slanted rule fringe survived");
+    EXPECT_EQ(cv::countNonZero(dark), 0) << "Dark slanted rule fringe survived";
 }
 
-int main() {
-    try {
-        test_border_cleaning();
-        cv::Mat grid(900, 1200, CV_8UC3, cv::Scalar(255, 255, 255));
-        for (int y : {200, 400, 600}) cv::line(grid, {100, y}, {1100, y}, {0, 0, 0}, 3);
-        for (int x : {100, 1100}) cv::line(grid, {x, 200}, {x, 600}, {0, 0, 0}, 3);
-        cv::line(grid, {600, 400}, {600, 600}, {0, 0, 0}, 3);
-        const auto detected = line_detection::detect(grid, {0.02, true});
-        const auto cells = find_cells(line_detection::rasterize(detected, grid.size()));
-        require(cells.size() == 3, "Must find two ordinary cells and one merged cell");
-        require(find_cells(cv::Mat::zeros(grid.size(), CV_8UC1)).empty(),
-                "Blank page has no cells");
-        std::cout << "All text cleaning tests passed\n";
-        return 0;
-    } catch (const std::exception& error) {
-        std::cerr << "Test failed: " << error.what() << '\n';
-        return 1;
-    }
+TEST(TextCleaning, FindsOrdinaryAndMergedCells) {
+    cv::Mat grid(900, 1200, CV_8UC3, cv::Scalar(255, 255, 255));
+    for (int y : {200, 400, 600}) cv::line(grid, {100, y}, {1100, y}, {0, 0, 0}, 3);
+    for (int x : {100, 1100}) cv::line(grid, {x, 200}, {x, 600}, {0, 0, 0}, 3);
+    cv::line(grid, {600, 400}, {600, 600}, {0, 0, 0}, 3);
+    const auto detected = line_detection::detect(grid, {0.02, true});
+    const auto cells = find_cells(line_detection::rasterize(detected, grid.size()));
+    EXPECT_EQ(cells.size(), 3) << "Must find two ordinary cells and one merged cell";
+}
+
+TEST(TextCleaning, FindsNoCellsOnBlankPages) {
+    EXPECT_TRUE(find_cells(cv::Mat::zeros(900, 1200, CV_8UC1)).empty());
 }

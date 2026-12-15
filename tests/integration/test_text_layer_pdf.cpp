@@ -1,79 +1,98 @@
 #include "ocr/text_layer_pdf.h"
-using namespace parsing::text_layer_pdf;
+#include "support/working_directory.h"
 #include <cairo/cairo-pdf.h>
+#include <gmock/gmock.h>
+#include <gtest/gtest.h>
+#include <memory>
 
-void require(bool condition, const char* message) {
-    if (!condition) throw std::runtime_error(message);
+using namespace parsing::text_layer_pdf;
+
+namespace {
+using SurfaceOwner = std::unique_ptr<cairo_surface_t, decltype(&cairo_surface_destroy)>;
+using ContextOwner = std::unique_ptr<cairo_t, decltype(&cairo_destroy)>;
+
+class TextLayerMerge : public testing::Test {
+  protected:
+    test_support::WorkingDirectory working_directory;
+    const fs::path directory = fs::current_path();
+    static constexpr size_t layer_count = 300;
+
+    void SetUp() override {
+        // Hundreds of overlays used to exceed readers' Form XObject nesting limit.
+        SurfaceOwner layers(cairo_pdf_surface_create("dense-regions.pdf", 600, 900),
+                            cairo_surface_destroy);
+        ContextOwner context(cairo_create(layers.get()), cairo_destroy);
+        cairo_select_font_face(context.get(), "DejaVu Sans", CAIRO_FONT_SLANT_NORMAL,
+                               CAIRO_FONT_WEIGHT_NORMAL);
+        cairo_set_font_size(context.get(), 10);
+        for (size_t i = 0; i < layer_count; ++i) {
+            cairo_move_to(context.get(), 20 + (i % 5) * 110, 20 + (i / 5) * 14);
+            const auto label = "LAYER" + std::to_string(1000 + i);
+            cairo_show_text(context.get(), label.c_str());
+            cairo_show_page(context.get());
+        }
+        context.reset();
+        cairo_surface_finish(layers.get());
+        ASSERT_EQ(cairo_surface_status(layers.get()), CAIRO_STATUS_SUCCESS);
+    }
+};
+
+TEST_F(TextLayerMerge, PreservesAllDenseLayersAndCoordinates) {
+    const auto merged = merge_regions("dense-regions.pdf", layer_count, directory, "dense");
+    std::unique_ptr<poppler::document> dense(poppler::document::load_from_file(merged.string()));
+    ASSERT_NE(dense, nullptr);
+    ASSERT_EQ(dense->pages(), 1);
+    std::unique_ptr<poppler::page> page(dense->create_page(0));
+    ASSERT_NE(page, nullptr);
+    const auto bytes = page->text().to_utf8();
+    const std::string text(bytes.begin(), bytes.end());
+    EXPECT_THAT(page->text_list(), testing::SizeIs(layer_count));
+    for (size_t i = 0; i < layer_count; ++i) {
+        const auto label = "LAYER" + std::to_string(1000 + i);
+        ASSERT_THAT(text, testing::HasSubstr(label));
+        EXPECT_EQ(text.find(label, text.find(label) + 1), std::string::npos)
+            << "Dense merge duplicated " << label;
+    }
+    for (const auto& word : page->text_list()) {
+        const auto word_bytes = word.text().to_utf8();
+        const size_t i =
+            std::stoul(std::string(word_bytes.begin(), word_bytes.end()).substr(5)) - 1000;
+        const auto box = word.bbox();
+        const double x = 20 + (i % 5) * 110, baseline = 20 + (i / 5) * 14;
+        EXPECT_LT(std::abs(box.left() - x), 2);
+        EXPECT_GT(box.top(), baseline - 14);
+        EXPECT_LT(box.bottom(), baseline + 4);
+    }
+    EXPECT_EQ(page->page_rect().width(), 600);
+    EXPECT_EQ(page->page_rect().height(), 900);
 }
 
-int main() {
-    try {
-        std::string pattern = (fs::temp_directory_path() / "ocr-test-XXXXXX").string();
-        std::vector<char> name(pattern.begin(), pattern.end());
-        name.push_back('\0');
-        require(mkdtemp(name.data()), "Cannot create fixture directory");
-        const fs::path directory(name.data()), previous = fs::current_path();
-        fs::current_path(directory);
-        // Hundreds of overlays used to exceed readers' Form XObject nesting
-        // limit. Put identifiable text in every layer, especially the first.
-        const size_t layer_count = 300;
-        auto* layers = cairo_pdf_surface_create("dense-regions.pdf", 600, 900);
-        auto* lc = cairo_create(layers);
-        cairo_select_font_face(lc, "DejaVu Sans", CAIRO_FONT_SLANT_NORMAL,
-                               CAIRO_FONT_WEIGHT_NORMAL);
-        cairo_set_font_size(lc, 10);
-        for (size_t i = 0; i < layer_count; ++i) {
-            cairo_move_to(lc, 20 + (i % 5) * 110, 20 + (i / 5) * 14);
-            const auto label = "LAYER" + std::to_string(1000 + i);
-            cairo_show_text(lc, label.c_str());
-            cairo_show_page(lc);
-        }
-        cairo_destroy(lc);
-        cairo_surface_destroy(layers);
-        const auto merged = merge_regions("dense-regions.pdf", layer_count, directory, "dense");
-        std::unique_ptr<poppler::document> dense(
-            poppler::document::load_from_file(merged.string()));
-        require(dense && dense->pages() == 1, "Dense merge must produce one page");
-        std::unique_ptr<poppler::page> dp(dense->create_page(0));
-        const auto dense_bytes = dp->text().to_utf8();
-        const std::string dense_text(dense_bytes.begin(), dense_bytes.end());
-        require(dp->text_list().size() == layer_count, "Dense merge lost or duplicated words");
-        for (size_t i = 0; i < layer_count; ++i) {
-            const auto label = "LAYER" + std::to_string(1000 + i);
-            const auto at = dense_text.find(label);
-            require(at != std::string::npos, "Dense merge lost an earlier layer");
-            require(dense_text.find(label, at + 1) == std::string::npos,
-                    "Dense merge duplicated a layer");
-        }
-        for (const auto& word : dp->text_list()) {
-            const auto bytes = word.text().to_utf8();
-            const size_t i = std::stoul(std::string(bytes.begin(), bytes.end()).substr(5)) - 1000;
-            const auto box = word.bbox();
-            const double x = 20 + (i % 5) * 110, baseline = 20 + (i / 5) * 14;
-            require(std::abs(box.left() - x) < 2 && box.top() > baseline - 14 &&
-                        box.bottom() < baseline + 4,
-                    "Dense merge shifted text coordinates");
-        }
-        require(dp->page_rect().width() == 600 && dp->page_rect().height() == 900,
-                "Dense merge changed page size");
-        // Also exercise the zero/single/odd-count paths without OCR.
-        bool empty_refused = false;
-        try {
-            merge_regions("dense-regions.pdf", 0, directory, "empty");
-        } catch (const std::exception&) {
-            empty_refused = true;
-        }
-        require(empty_refused, "Empty merge accepted");
-        for (size_t count : {size_t(1), size_t(3)}) {
-            const auto path = merge_regions("dense-regions.pdf", count, directory,
-                                            "small-" + std::to_string(count));
-            std::unique_ptr<poppler::document> small(
-                poppler::document::load_from_file(path.string()));
-            std::unique_ptr<poppler::page> sp(small->create_page(0));
-            require(sp->text_list().size() == count, "Single/odd merge lost text");
-        }
-        auto* raster = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 1200, 900);
-        auto* cr = cairo_create(raster);
+TEST_F(TextLayerMerge, RejectsEmptyMerge) {
+    EXPECT_THROW(merge_regions("dense-regions.pdf", 0, directory, "empty"), std::exception);
+}
+
+TEST_F(TextLayerMerge, MergesSingleAndOddLayerCounts) {
+    for (size_t count : {size_t(1), size_t(3)}) {
+        SCOPED_TRACE(count);
+        const auto path =
+            merge_regions("dense-regions.pdf", count, directory, "small-" + std::to_string(count));
+        std::unique_ptr<poppler::document> small(poppler::document::load_from_file(path.string()));
+        ASSERT_NE(small, nullptr);
+        std::unique_ptr<poppler::page> page(small->create_page(0));
+        ASSERT_NE(page, nullptr);
+        EXPECT_THAT(page->text_list(), testing::SizeIs(count));
+    }
+}
+
+class TextLayerPdf : public testing::Test {
+  protected:
+    test_support::WorkingDirectory working_directory;
+
+    void SetUp() override {
+        SurfaceOwner raster(cairo_image_surface_create(CAIRO_FORMAT_RGB24, 1200, 900),
+                            cairo_surface_destroy);
+        ContextOwner context(cairo_create(raster.get()), cairo_destroy);
+        auto* cr = context.get();
         cairo_set_source_rgb(cr, 1, 1, 1);
         cairo_paint(cr);
         cairo_set_source_rgb(cr, 0, 0, 0);
@@ -100,74 +119,79 @@ int main() {
         text(150, 300, "MERGED HEADER");
         text(150, 520, "12345");
         text(650, 520, "67890");
-        cairo_destroy(cr);
-        auto* pdf = cairo_pdf_surface_create("fixture.pdf", 288, 216);
-        cr = cairo_create(pdf);
+        context.reset();
+        SurfaceOwner pdf(cairo_pdf_surface_create("fixture.pdf", 288, 216), cairo_surface_destroy);
+        ContextOwner pdf_context(cairo_create(pdf.get()), cairo_destroy);
+        cr = pdf_context.get();
         cairo_scale(cr, 72.0 / dpi, 72.0 / dpi);
-        cairo_set_source_surface(cr, raster, 0, 0);
+        cairo_set_source_surface(cr, raster.get(), 0, 0);
         cairo_paint(cr);
         cairo_show_page(cr);
         cairo_identity_matrix(cr);
-        cairo_pdf_surface_set_size(pdf, 144, 216);
+        cairo_pdf_surface_set_size(pdf.get(), 144, 216);
         cairo_show_page(cr);
-        cairo_destroy(cr);
-        cairo_surface_destroy(raster);
-        cairo_surface_destroy(pdf);
-        process_pdf("fixture.pdf", "eng");
-        std::unique_ptr<poppler::document> source(poppler::document::load_from_file("fixture.pdf"));
-        std::unique_ptr<poppler::document> result(
-            poppler::document::load_from_file("output/text_layer_docs/fixture.pdf"));
-        require(source && result && result->pages() == 2, "Page count changed");
-        poppler::page_renderer renderer;
-        renderer.set_image_format(poppler::image::format_rgb24);
-        for (int i = 0; i < 2; ++i) {
-            std::unique_ptr<poppler::page> before(source->create_page(i)),
-                after(result->create_page(i));
-            auto a = renderer.render_page(before.get(), dpi, dpi);
-            auto b = renderer.render_page(after.get(), dpi, dpi);
-            require(a.width() == b.width() && a.height() == b.height(), "Page dimensions changed");
-            for (int y = 0; y < a.height(); ++y)
-                require(std::equal(a.const_data() + y * a.bytes_per_row(),
+        pdf_context.reset();
+        cairo_surface_finish(pdf.get());
+        ASSERT_EQ(cairo_surface_status(pdf.get()), CAIRO_STATUS_SUCCESS);
+    }
+};
+
+TEST_F(TextLayerPdf, PreservesAppearanceAndAddsAlignedText) {
+    process_pdf("fixture.pdf", "eng");
+    std::unique_ptr<poppler::document> source(poppler::document::load_from_file("fixture.pdf"));
+    std::unique_ptr<poppler::document> result(
+        poppler::document::load_from_file("output/text_layer_docs/fixture.pdf"));
+    ASSERT_NE(source, nullptr);
+    ASSERT_NE(result, nullptr);
+    ASSERT_EQ(source->pages(), 2);
+    ASSERT_EQ(result->pages(), 2);
+    poppler::page_renderer renderer;
+    renderer.set_image_format(poppler::image::format_rgb24);
+    for (int i = 0; i < 2; ++i) {
+        SCOPED_TRACE(i);
+        std::unique_ptr<poppler::page> before(source->create_page(i)),
+            after(result->create_page(i));
+        ASSERT_NE(before, nullptr);
+        ASSERT_NE(after, nullptr);
+        auto a = renderer.render_page(before.get(), dpi, dpi);
+        auto b = renderer.render_page(after.get(), dpi, dpi);
+        ASSERT_TRUE(a.is_valid());
+        ASSERT_TRUE(b.is_valid());
+        ASSERT_EQ(a.width(), b.width());
+        ASSERT_EQ(a.height(), b.height());
+        for (int y = 0; y < a.height(); ++y) {
+            EXPECT_TRUE(std::equal(a.const_data() + y * a.bytes_per_row(),
                                    a.const_data() + y * a.bytes_per_row() + a.width() * 3,
-                                   b.const_data() + y * b.bytes_per_row()),
-                        "Original appearance changed");
-            const auto utf8 = after->text().to_utf8();
-            const std::string content(utf8.begin(), utf8.end());
-            if (i == 0) {
-                std::cout << "Extracted text: " << content << '\n';
-                for (const auto* expected : {"OUTSIDE", "MERGED", "12345", "67890"}) {
-                    const auto first = content.find(expected);
-                    require(first != std::string::npos, "OCR text missing");
-                    require(content.find(expected, first + 1) == std::string::npos,
-                            "OCR text duplicated");
-                }
-                bool aligned = false;
-                for (const auto& word : after->text_list()) {
-                    const auto bytes = word.text().to_utf8();
-                    if (std::string(bytes.begin(), bytes.end()) == "67890") {
-                        const auto box = word.bbox();
-                        aligned = box.left() > 150 && box.left() < 165 && box.top() > 110 &&
-                                  box.bottom() < 130;
-                    }
-                }
-                require(aligned, "Cell text coordinates shifted");
-            } else
-                require(content.find_first_not_of(" \t\r\n\f") == std::string::npos,
-                        "Blank page changed");
+                                   b.const_data() + y * b.bytes_per_row()))
+                << "Original appearance changed at row " << y;
         }
-        bool refused = false;
-        try {
-            process_pdf("fixture.pdf", "eng");
-        } catch (const std::exception&) {
-            refused = true;
+        const auto utf8 = after->text().to_utf8();
+        const std::string content(utf8.begin(), utf8.end());
+        SCOPED_TRACE(content);
+        if (i == 0) {
+            for (const auto* expected : {"OUTSIDE", "MERGED", "12345", "67890"}) {
+                ASSERT_THAT(content, testing::HasSubstr(expected));
+                EXPECT_EQ(content.find(expected, content.find(expected) + 1), std::string::npos)
+                    << "OCR text duplicated: " << expected;
+            }
+            bool aligned = false;
+            for (const auto& word : after->text_list()) {
+                const auto bytes = word.text().to_utf8();
+                if (std::string(bytes.begin(), bytes.end()) == "67890") {
+                    const auto box = word.bbox();
+                    aligned = box.left() > 150 && box.left() < 165 && box.top() > 110 &&
+                              box.bottom() < 130;
+                }
+            }
+            EXPECT_TRUE(aligned) << "Cell text coordinates shifted";
+        } else {
+            EXPECT_EQ(content.find_first_not_of(" \t\r\n\f"), std::string::npos);
         }
-        require(refused, "Existing output overwritten");
-        fs::current_path(previous);
-        fs::remove_all(directory);
-        std::cout << "All text layer tests passed\n";
-        return 0;
-    } catch (const std::exception& error) {
-        std::cerr << "Test failed: " << error.what() << '\n';
-        return 1;
     }
 }
+
+TEST_F(TextLayerPdf, RejectsOverwrite) {
+    process_pdf("fixture.pdf", "eng");
+    EXPECT_THROW(process_pdf("fixture.pdf", "eng"), std::exception);
+}
+} // namespace

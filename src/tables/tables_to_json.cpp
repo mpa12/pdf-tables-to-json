@@ -189,7 +189,7 @@ void restore_rule_junctions(cv::Mat& mask, const cv::Mat& image,
 // rectangular spans. The enclosing contour groups connected ruled tables.
 // Never fall back to whitespace-derived rows when rules are missing/broken.
 std::vector<Table> extract_tables(const std::vector<Word>& words, const cv::Mat& image,
-                                  double dpi) {
+                                  double dpi, ExtractionStats* stats) {
     const auto detected = line_detection::detect(image, {0.02, true});
     cv::Mat mask = line_detection::rasterize(detected, image.size());
     restore_rule_junctions(mask, image, detected, 72.0 / dpi);
@@ -297,9 +297,7 @@ std::vector<Table> extract_tables(const std::vector<Word>& words, const cv::Mat&
             ++assigned;
         }
     }
-    if (assigned < words.size())
-        std::cerr << "Warning: " << words.size() - assigned
-                  << " text box(es) outside detected closed cells were omitted.\n";
+    if (stats) stats->omitted_words = words.size() - assigned;
     std::vector<std::pair<cv::Point2d, Table>> ordered;
     for (auto& group : groups) {
         if (group.empty()) continue;
@@ -343,7 +341,7 @@ std::vector<Table> extract_tables(const std::vector<Word>& words, const cv::Mat&
     return tables;
 }
 
-std::vector<Table> extract_page(poppler::page& page) {
+std::vector<Table> extract_page(poppler::page& page, ExtractionStats* stats, bool* has_text) {
     poppler::page_renderer renderer;
     renderer.set_image_format(poppler::image::format_bgr24);
     renderer.set_render_hint(poppler::page_renderer::antialiasing, true);
@@ -365,9 +363,8 @@ std::vector<Table> extract_page(poppler::page& page) {
             continue;
         words.push_back({rect.left(), rect.top(), rect.right(), rect.bottom(), std::move(text)});
     }
-    if (words.empty())
-        std::cerr << "Warning: page has no usable text; ruled cells will be empty.\n";
-    return extract_tables(words, image);
+    if (has_text) *has_text = !words.empty();
+    return extract_tables(words, image, render_dpi, stats);
 }
 
 std::string json_string(const std::string& value) {
@@ -429,7 +426,14 @@ void process_pdf(const fs::path& input) {
         for (int index = 0; index < document->pages(); ++index) {
             std::unique_ptr<poppler::page> page(document->create_page(index));
             if (!page) throw std::runtime_error("Cannot load page " + std::to_string(index + 1));
-            const auto tables = extract_page(*page);
+            ExtractionStats stats;
+            bool has_text;
+            const auto tables = extract_page(*page, &stats, &has_text);
+            if (!has_text)
+                std::cerr << "Warning: page has no usable text; ruled cells will be empty.\n";
+            if (stats.omitted_words)
+                std::cerr << "Warning: " << stats.omitted_words
+                          << " text box(es) outside detected closed cells were omitted.\n";
             std::cout << "Page " << index + 1 << '/' << document->pages() << ": " << tables.size()
                       << " table(s)\n";
             if (tables.empty())

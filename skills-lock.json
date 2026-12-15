@@ -1,0 +1,33 @@
+{
+  "skills": {
+    "cpp": {
+      "commit": "d774c5108c38ecf33dd9ecef5c55ee699ce268d0",
+      "computedHash": "6ec23c4c6973080687b0834a1b194695482eb0081b25cd66529d37422f150c3e",
+      "skillPath": "skills/cpp/SKILL.md",
+      "source": "margelo/react-native-skills",
+      "sourceType": "github"
+    },
+    "cpp-coding-standards": {
+      "commit": "98f77d1ca4f7c0a4bbfa6272f980d4cedf9804c5",
+      "computedHash": "324ceea2c562f3eff848d258ba84318caf1e353ccce862e85ab4275486e72f1e",
+      "skillPath": "skills/cpp-coding-standards/SKILL.md",
+      "source": "affaan-m/ECC",
+      "sourceType": "github"
+    },
+    "cpp-testing": {
+      "commit": "98f77d1ca4f7c0a4bbfa6272f980d4cedf9804c5",
+      "computedHash": "09d2c32374ed6bdabede7a48b389ef8fc3f9e0b0dc2fa87deacd449fd9b7edf1",
+      "skillPath": "skills/cpp-testing/SKILL.md",
+      "source": "affaan-m/ECC",
+      "sourceType": "github"
+    },
+    "php-pro": {
+      "commit": "06f89ecb6b66044e720cc2d8c082546ee1c1e038",
+      "computedHash": "75e9f9eb032533c27fbcc19fd84bdca91a6750b7879f3227a55920b3667708fa",
+      "skillPath": "plugin/skills/php-pro/SKILL.md",
+      "source": "Jeffallan/claude-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

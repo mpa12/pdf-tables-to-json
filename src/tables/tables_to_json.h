@@ -39,9 +39,13 @@ std::string cell_text(std::vector<Word> words);
 void remove_crossing_scratches(cv::Mat& mask, double scale);
 void restore_rule_junctions(cv::Mat& mask, const cv::Mat& image,
                             const line_detection::Result& detected, double scale);
+struct ExtractionStats {
+    size_t omitted_words = 0;
+};
 std::vector<Table> extract_tables(const std::vector<Word>& words, const cv::Mat& image,
-                                  double dpi = render_dpi);
-std::vector<Table> extract_page(poppler::page& page);
+                                  double dpi = render_dpi, ExtractionStats* stats = nullptr);
+std::vector<Table> extract_page(poppler::page& page, ExtractionStats* stats = nullptr,
+                                bool* has_text = nullptr);
 std::string json_string(const std::string& value);
 void write_table(std::ostream& out, int page, const Table& table);
 void process_pdf(const fs::path& input);

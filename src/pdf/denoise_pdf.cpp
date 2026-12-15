@@ -61,11 +61,4 @@ void process_pdf(const fs::path& input, int max_area, int threshold) {
     std::cout << "Saved: " << output.string() << '\n';
 }
 
-int parse_integer(const std::string& value) {
-    if (value.empty() || value.find_first_not_of("0123456789") != std::string::npos) {
-        throw std::runtime_error("Options must be positive integers.");
-    }
-    return std::stoi(value);
-}
-
 } // namespace parsing::denoise_pdf

@@ -16,7 +16,8 @@ Header: [`src/tables/tables_to_json.h`](../src/tables/tables_to_json.h).
 
 - `parsing::tables_to_json::process_pdf(input)` writes a JSON file.
 - `extract_page(poppler::page&)` renders the page and obtains text boxes from Poppler.
-- `extract_tables(words, image, dpi = 300)` returns `vector<Table>` without PDF I/O. Word boxes must be in PDF points in the image's top-left coordinate system, at the same DPI used for geometry conversion.
+- `extract_tables(words, image, dpi = 300, stats = nullptr)` returns `vector<Table>` without PDF I/O or diagnostic output. Optional `ExtractionStats` receives the number of omitted words. Word boxes must be in PDF points in the image's top-left coordinate system, at the same DPI used for geometry conversion.
+- `extract_page(page, stats = nullptr, has_text = nullptr)` optionally reports extraction statistics and whether usable text was found. The standalone processing wrapper emits warnings; extraction callers choose their own diagnostic policy.
 - `Table` is `vector<vector<string>>`; `Word` stores `left`, `top`, `right`, `bottom`, and UTF-8 `text`.
 
 ## Output contract

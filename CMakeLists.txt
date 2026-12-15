@@ -58,6 +58,7 @@ add_tool(process_pdf pipeline)
 target_link_libraries(process_pdf_core PUBLIC contrast_pdf_core denoise_pdf_core rotate_pdf_core
     detect_tables_pdf_core text_layer_pdf_core tables_to_json_core nlohmann_json::nlohmann_json Threads::Threads)
 if(BUILD_TESTING)
+    find_package(GTest CONFIG REQUIRED)
     add_subdirectory(tests)
 endif()
 

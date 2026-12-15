@@ -1,3 +1,4 @@
+#include "io/cli_integer.h"
 #include "io/cli_protocol.h"
 #include "pipeline/process_pdf.h"
 #include <fcntl.h>
@@ -39,15 +40,17 @@ int main(int argc, char** argv) {
     try {
         size_t workers = 2;
         if (argc == 3) {
-            const std::string value(argv[2]);
-            if (value.empty() || value.find_first_not_of("0123456789") != std::string::npos)
-                throw std::runtime_error("Worker count must be between 1 and 32.");
-            workers = std::stoul(value);
+            workers = parsing::cli::parse_unsigned_decimal<size_t>(
+                argv[2], "Worker count must be between 1 and 32.");
         }
+        ProcessingResult result;
         {
             SilenceDiagnostics silence;
-            process_pdf(argv[1], workers);
+            result = process_pdf(argv[1], workers);
         }
+        write_result(std::cout, result);
+        std::cout.flush();
+        if (!std::cout) throw std::runtime_error("Cannot write JSON to stdout.");
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "Error: " << error.what() << '\n';

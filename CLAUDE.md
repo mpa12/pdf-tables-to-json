@@ -23,16 +23,16 @@ Compose mounts this checkout at `/project`; binaries are baked into the image, s
 
 These commands describe the underlying build for environments with the native toolchain installed; they are not the default local workflow. Binaries go to `build/bin/`.
 
-Debian/Ubuntu dependencies: `g++ cmake make pkg-config libopencv-dev libpoppler-cpp-dev libcairo2-dev nlohmann-json3-dev libtesseract-dev libleptonica-dev tesseract-ocr-rus tesseract-ocr-eng fonts-dejavu-core qpdf`.
+Debian/Ubuntu dependencies: `g++ cmake make pkg-config libgtest-dev libgmock-dev libopencv-dev libpoppler-cpp-dev libcairo2-dev nlohmann-json3-dev libtesseract-dev libleptonica-dev tesseract-ocr-rus tesseract-ocr-eng fonts-dejavu-core qpdf`.
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel 2
 ctest --test-dir build --output-on-failure
 
-# Build and run one test (CTest names omit the test_ executable prefix).
+# Build and run one test executable's cases (CTest names start with the tool prefix).
 cmake --build build --target test_table_extraction --parallel 2
-ctest --test-dir build -R '^table_extraction$' --output-on-failure
+ctest --test-dir build -R '^table_extraction\.' --output-on-failure
 
 # Run a test category; other primary labels: integration, e2e, regression.
 ctest --test-dir build -L unit --output-on-failure
@@ -41,9 +41,9 @@ ctest --test-dir build -L unit --output-on-failure
 ./build/bin/process_pdf documents/1.pdf 2
 ```
 
-Tests are standalone C++ executables registered in `tests/CMakeLists.txt`, not a third-party test framework. Unit tests exercise in-memory algorithms; integration tests cover PDF/IO/OCR; e2e tests cover pipelines and the JSON protocol. Tests link core libraries rather than including implementation `.cpp` files. Synthetic fixtures need no files from `documents/`. Debug/protocol tests depend on adjacent built CLI binaries.
+Tests use GoogleTest and GoogleMock, linked only when `BUILD_TESTING` is enabled. `tests/CMakeLists.txt` registers individual cases through `gtest_discover_tests`; CTest names have the form `<tool>.<suite>.<case>`. Use GoogleTest assertions and GoogleMock matchers rather than custom assertion helpers; production dependencies need not be mocked. Unit tests exercise in-memory algorithms; integration tests cover PDF/IO/OCR; e2e tests cover pipelines and the JSON protocol. Tests link core libraries rather than including implementation `.cpp` files. Synthetic fixtures need no files from `documents/`. Debug/protocol tests depend on adjacent built CLI binaries.
 
-The two real-PDF regression tests are skipped with exit code 77 unless configured with `-DTABLES_REGRESSION_PDF=/absolute/path/original.pdf` and/or `-DTABLES_REGRESSION_V2_PDF=/absolute/path/v2.pdf`. These require specific text-layer documents, not arbitrary PDFs; see `tests/regression/README.md`. `documents/` and `output/` are ignored local data.
+The two real-PDF regression tests use `GTEST_SKIP()` unless configured with `-DTABLES_REGRESSION_PDF=/absolute/path/original.pdf` and/or `-DTABLES_REGRESSION_V2_PDF=/absolute/path/v2.pdf`. These require specific text-layer documents, not arbitrary PDFs; see `tests/regression/README.md`. `documents/` and `output/` are ignored local data.
 
 ```bash
 # PHP 8.3+ package dependencies, contract tests, and formatting checks.
@@ -63,7 +63,7 @@ PHP tests use a custom runner and fake native executables; they do not prove nat
 
 ### CI and packaging
 
-CI uses the Docker build stage for native tests and separately checks C++ formatting and PHP tests/formatting/Laravel integration. Debian packaging uses `(cd build && cpack -G DEB)` after a native build, requires `dpkg-dev`, and writes to `build/packages/`; see `docs/packaging.md` for the Ubuntu 24.04 amd64 target.
+CI uses the Docker build stage for native tests and separately checks C++ formatting and PHP tests/formatting/Laravel integration. Debian packaging uses `(cd build && cpack -G DEB)` after a native build, requires `dpkg-dev`, and writes to `build/packages/`; see `docs/11_packaging.md` for the Ubuntu 24.04 amd64 target.
 
 ## Architecture
 

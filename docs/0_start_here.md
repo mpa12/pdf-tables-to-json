@@ -15,8 +15,12 @@ This library extracts ruled tables from PDFs using image preprocessing, geometri
 | 7 | [Table-page detection](7_table_page_detection.md) | Select pages containing ruled regions |
 | 8 | [OCR and text layers](8_ocr_and_text_layers.md) | Recognize text or create a searchable PDF |
 | 9 | [Table export](9_table_export.md) | Reconstruct cells and understand the output schema |
+| 10 | [Contributing](10_contributing.md) | Set up development, run checks, and prepare pull requests |
+| 11 | [Debian packaging](11_packaging.md) | Build, install, and distribute native Debian packages |
 
 For PHP and Laravel integration, see the [PHP binding](../bindings/php/README.md).
+
+For development setup, tests, formatting, and pull requests, see the [contributor guide](10_contributing.md).
 
 Use `process_pdf` for end-to-end JSON extraction, `process_pdf_debug` for intermediate artifacts, and `tables_to_json` when the PDF already contains usable text. The debug path is diagnostic, not a byte-identical reference for fast-mode OCR.
 

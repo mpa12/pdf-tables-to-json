@@ -78,10 +78,10 @@ Do not infer success from leftover artifacts after an error. Messages are diagno
 
 ## Native verification
 
-CMake registers `cli_protocol` with CTest. Its integration test executes all nine actual binaries, parses complete stdout strictly, checks no-table and full-table flows, options/version validation, missing input, isolated workspace reuse rejection, decoded arrays, artifact existence and paths, requested output publication, no-overwrite, and processing failures. Existing core/legacy tests remain registered.
+CMake discovers the GoogleTest cases under the `cli_protocol.` CTest prefix. Its integration test executes all nine actual binaries, parses complete stdout strictly, checks no-table and full-table flows, options/version validation, missing input, isolated workspace reuse rejection, decoded arrays, artifact existence and paths, requested output publication, no-overwrite, and processing failures. Existing core/legacy tests remain registered.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel 2
-ctest --test-dir build -R '^cli_protocol$' --output-on-failure
+ctest --test-dir build -R '^cli_protocol\.' --output-on-failure
 ```
