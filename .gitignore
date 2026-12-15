@@ -1,0 +1,12 @@
+# Build artifacts
+/build/
+/build-*/
+/cmake-build-*/
+
+# PHP bindings dependencies
+/bindings/php/vendor/
+
+# Local IDE and CMake settings
+/.idea/
+/CMakeUserPresets.json
+/compile_commands.json

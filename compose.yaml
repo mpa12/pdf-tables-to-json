@@ -1,0 +1,20 @@
+services:
+  pdf-tools:
+    image: pdf-tools
+    container_name: pdf-tools
+    build:
+      context: .
+      dockerfile: Dockerfile
+    init: true
+    working_dir: /project
+    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    volumes:
+      - type: bind
+        source: .
+        target: /project
+        bind:
+          create_host_path: false
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL

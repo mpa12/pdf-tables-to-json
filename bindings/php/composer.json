@@ -1,0 +1,25 @@
+{
+    "name": "mpa12/pdf-tables-to-json",
+    "description": "PHP bindings for the pdf-tables-to-json native PDF processing binaries",
+    "type": "library",
+    "require": {
+        "php": ">=8.3",
+        "symfony/process": "^7.4 || ^8.0"
+    },
+    "suggest": {
+        "illuminate/support": "Optional Laravel Facade and ServiceProvider integration"
+    },
+    "autoload": {
+        "psr-4": {"Mpa12\\PdfTablesToJson\\": "src/"}
+    },
+    "extra": {
+        "laravel": {
+            "providers": ["Mpa12\\PdfTablesToJson\\Laravel\\PdfToolsServiceProvider"]
+        }
+    },
+    "config": {
+        "platform": {"php": "8.3.0"},
+        "sort-packages": true
+    },
+    "scripts": {"test": "php tests/run.php"}
+}
