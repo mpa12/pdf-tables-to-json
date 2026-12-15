@@ -7,9 +7,6 @@
 /documents/
 /output/
 
-# Local bindings
-/bindings/
-
 # Local IDE and CMake settings
 /.idea/
 /CMakeUserPresets.json
