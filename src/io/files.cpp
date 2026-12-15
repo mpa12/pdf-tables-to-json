@@ -24,4 +24,4 @@ Temporary::~Temporary() {
 void publish(const std::filesystem::path& source, const std::filesystem::path& output) {
     std::filesystem::create_hard_link(source, output);
 }
-}
+} // namespace parsing::io

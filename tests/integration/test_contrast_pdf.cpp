@@ -8,8 +8,8 @@ void require(bool condition, const char* message) {
 int main() {
     try {
         bool refused = false;
-        const fs::path directory = fs::temp_directory_path() /
-                                   ("contrast-test-" + std::to_string(getpid()));
+        const fs::path directory =
+            fs::temp_directory_path() / ("contrast-test-" + std::to_string(getpid()));
         require(fs::create_directory(directory), "Cannot create test directory");
         const auto previous = fs::current_path();
         fs::current_path(directory);
@@ -25,12 +25,14 @@ int main() {
             cairo_surface_finish(pdf.get());
             check_cairo(cairo_surface_status(pdf.get()));
         }
-        require(fs::is_regular_file(directory / "fixture.pdf"), "Absolute input fixture must exist");
+        require(fs::is_regular_file(directory / "fixture.pdf"),
+                "Absolute input fixture must exist");
         require(!fs::exists("output/contrast_docs/fixture.pdf"),
                 "Absolute input test requires an absent output");
         bool absolute_refused = false;
-        try { process_pdf(directory / "fixture.pdf"); }
-        catch (const std::runtime_error& error) {
+        try {
+            process_pdf(directory / "fixture.pdf");
+        } catch (const std::runtime_error& error) {
             require(std::string(error.what()) == "Pass a relative path to an existing PDF file.",
                     "Absolute input rejected for the wrong reason");
             absolute_refused = true;
@@ -49,15 +51,19 @@ int main() {
             auto rendered = renderer.render_page(page.get(), dpi, dpi);
             require(rendered.is_valid(), "Output page must render");
             require(rendered.width() == 800 && rendered.height() == 1000, "Page size changed");
-            cv::Mat image(rendered.height(), rendered.width(), CV_8UC3,
-                          rendered.data(), rendered.bytes_per_row());
+            cv::Mat image(rendered.height(), rendered.width(), CV_8UC3, rendered.data(),
+                          rendered.bytes_per_row());
             require(image.at<cv::Vec3b>(70, 70 + i * 100) == cv::Vec3b(0, 0, 0),
                     "Dark content or page order changed");
             require(image.at<cv::Vec3b>(450, 350) == cv::Vec3b(255, 255, 255),
                     "Light content must become white");
         }
         refused = false;
-        try { process_pdf("fixture.pdf"); } catch (const std::exception&) { refused = true; }
+        try {
+            process_pdf("fixture.pdf");
+        } catch (const std::exception&) {
+            refused = true;
+        }
         require(refused, "Existing output must not be overwritten");
         fs::current_path(previous);
         fs::remove_all(directory);

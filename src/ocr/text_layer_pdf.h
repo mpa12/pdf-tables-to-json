@@ -34,14 +34,14 @@ std::vector<cv::Rect> find_cells(const cv::Mat& mask);
 cv::Mat clean_for_ocr(const cv::Mat& rgb, const line_detection::Result& long_lines,
                       const cv::Mat& short_mask, const std::vector<cv::Rect>& cells);
 PixPtr make_pix(const cv::Mat& rgb);
-void recognize_region(tesseract::TessBaseAPI& ocr, tesseract::TessPDFRenderer& pdf,
-                      PIX* image, const cv::Rect& region, tesseract::PageSegMode mode);
+void recognize_region(tesseract::TessBaseAPI& ocr, tesseract::TessPDFRenderer& pdf, PIX* image,
+                      const cv::Rect& region, tesseract::PageSegMode mode);
 // Recognize a nonempty CV_8UC3 BGR page without modifying it or writing files.
 // Word bounds use top-left page coordinates in PDF points (72 / image_dpi).
 // Results contain outside text first, then cells in find_cells order.
 // The caller initializes ocr; recognition results are cleared, not the engine.
 // Its page segmentation mode is restored. Do not share ocr concurrently.
-std::vector<parsing::tables_to_json::Word> recognize_image(
-    const cv::Mat& bgr, tesseract::TessBaseAPI& ocr, int image_dpi = dpi);
+std::vector<parsing::tables_to_json::Word>
+recognize_image(const cv::Mat& bgr, tesseract::TessBaseAPI& ocr, int image_dpi = dpi);
 void process_pdf(const fs::path& input, const std::string& languages = "rus+eng");
-}
+} // namespace parsing::text_layer_pdf

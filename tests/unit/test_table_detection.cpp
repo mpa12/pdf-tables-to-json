@@ -27,8 +27,9 @@ int main() {
             for (int gap : {0, 1, 2, 3, 10}) {
                 cv::Mat thin = blank.clone();
                 cv::rectangle(thin, {100, 200}, {700, 800}, {0, 0, 0}, 1);
-                if (gap) cv::rectangle(thin, {98, 198}, {100 + gap, 200 + gap},
-                                       {255, 255, 255}, cv::FILLED);
+                if (gap)
+                    cv::rectangle(thin, {98, 198}, {100 + gap, 200 + gap}, {255, 255, 255},
+                                  cv::FILLED);
                 cv::Mat rotated, gray, ink;
                 cv::warpAffine(thin, rotated, cv::getRotationMatrix2D({400, 500}, angle, 1),
                                thin.size(), cv::INTER_LINEAR, cv::BORDER_CONSTANT, {255, 255, 255});
@@ -37,14 +38,18 @@ int main() {
                 const auto closed = [](cv::Mat mask) {
                     std::vector<std::vector<cv::Point>> contours;
                     std::vector<cv::Vec4i> hierarchy;
-                    cv::findContours(mask, contours, hierarchy, cv::RETR_TREE, cv::CHAIN_APPROX_SIMPLE);
-                    return std::any_of(hierarchy.begin(), hierarchy.end(), [](const cv::Vec4i& h) { return h[3] >= 0; });
+                    cv::findContours(mask, contours, hierarchy, cv::RETR_TREE,
+                                     cv::CHAIN_APPROX_SIMPLE);
+                    return std::any_of(hierarchy.begin(), hierarchy.end(),
+                                       [](const cv::Vec4i& h) { return h[3] >= 0; });
                 };
                 require(closed(ink) == (gap == 0), "Thin frame fixture topology is incorrect");
                 const auto geometry = line_detection::detect(rotated, {0.02, true});
-                require(closed(line_detection::rasterize(geometry, thin.size())) == (gap == 0),
-                        "Geometry must preserve supported thin corners but not close broken corners");
-                require(has_table(rotated) == (gap == 0), "Thin inclined frame classification failed");
+                require(
+                    closed(line_detection::rasterize(geometry, thin.size())) == (gap == 0),
+                    "Geometry must preserve supported thin corners but not close broken corners");
+                require(has_table(rotated) == (gap == 0),
+                        "Thin inclined frame classification failed");
             }
         }
         cv::Mat open = frame.clone();

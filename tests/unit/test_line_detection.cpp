@@ -12,7 +12,8 @@ int main() {
         const cv::Mat blank(1000, 800, CV_8UC3, cv::Scalar(255, 255, 255));
         for (double fraction : {0.1, 0.3}) {
             for (bool horizontal : {true, false}) {
-                const int boundary = static_cast<int>((horizontal ? blank.cols : blank.rows) * fraction);
+                const int boundary =
+                    static_cast<int>((horizontal ? blank.cols : blank.rows) * fraction);
                 for (int length : {boundary - 1, boundary, boundary + 1}) {
                     cv::Mat page = blank.clone();
                     const cv::Rect rule(100, 100, horizontal ? length : 3, horizontal ? 3 : length);
@@ -20,8 +21,11 @@ int main() {
                     for (bool inclusive : {false, true}) {
                         const auto found = line_detection::detect(page, {fraction, inclusive});
                         const bool expected = inclusive ? length >= boundary : length > boundary;
-                        require(!found.segments.empty() == expected, "Shared geometry threshold failed");
-                        require((cv::countNonZero(line_detection::rasterize(found, page.size())) > 0) == expected, "Shared mask threshold failed");
+                        require(!found.segments.empty() == expected,
+                                "Shared geometry threshold failed");
+                        require((cv::countNonZero(line_detection::rasterize(found, page.size())) >
+                                 0) == expected,
+                                "Shared mask threshold failed");
                     }
                 }
             }
@@ -31,12 +35,14 @@ int main() {
                 for (int thickness : {1, 3, 9}) {
                     cv::Mat page = blank.clone();
                     const cv::Point a = horizontal ? cv::Point(100, 450) : cv::Point(350, 100);
-                    const cv::Point b = horizontal ? cv::Point(700, 450 + sign * 150) : cv::Point(350 + sign * 150, 850);
+                    const cv::Point b = horizontal ? cv::Point(700, 450 + sign * 150)
+                                                   : cv::Point(350 + sign * 150, 850);
                     cv::line(page, a, b, {0, 0, 0}, thickness, cv::LINE_AA);
                     cv::rectangle(page, {20, 20, 8, 12}, {0, 0, 0}, cv::FILLED);
                     const auto found = line_detection::detect(page, {0.1, false});
                     require(!found.segments.empty(), "Inclined rule missing");
-                    require(found.segments.size() == 1, "Opposite boundaries must form one centerline");
+                    require(found.segments.size() == 1,
+                            "Opposite boundaries must form one centerline");
                     const auto& segment = found.segments.front();
                     const cv::Point2f tangent = cv::Point2f(b - a);
                     const double length = cv::norm(tangent);
@@ -66,8 +72,8 @@ int main() {
             cv::Mat page = blank.clone();
             cv::line(page, {100, 400}, {700, 520}, {0, 0, 0}, 5);
             const int crossing_y = 400 + (crossing_x - 100) / 5;
-            cv::line(page, {crossing_x - 10, crossing_y + 50},
-                     {crossing_x + 10, crossing_y - 50}, {0, 0, 0}, 5);
+            cv::line(page, {crossing_x - 10, crossing_y + 50}, {crossing_x + 10, crossing_y - 50},
+                     {0, 0, 0}, 5);
             const auto found = line_detection::detect(page, {0.3, true});
             require(!found.segments.empty(), "Long inclined rule missing at crossing");
             for (const auto& segment : found.segments)
@@ -84,7 +90,8 @@ int main() {
         // never by two independent boundary segments.
         for (bool horizontal : {true, false}) {
             cv::Mat page = blank.clone();
-            page(horizontal ? cv::Rect(100, 200, 400, 6) : cv::Rect(200, 100, 6, 400)).setTo(cv::Scalar(0, 0, 0));
+            page(horizontal ? cv::Rect(100, 200, 400, 6) : cv::Rect(200, 100, 6, 400))
+                .setTo(cv::Scalar(0, 0, 0));
             const auto found = line_detection::detect(page, {0.1, true});
             require(found.segments.size() == 1, "Axis rule must have one segment");
             const auto& line = found.segments.front();
@@ -98,7 +105,8 @@ int main() {
         for (bool inclined : {false, true}) {
             cv::Mat page = blank.clone();
             for (int offset : {0, 12})
-                cv::line(page, {100, 300 + offset}, {700, 300 + offset + (inclined ? 120 : 0)}, {0, 0, 0}, 3);
+                cv::line(page, {100, 300 + offset}, {700, 300 + offset + (inclined ? 120 : 0)},
+                         {0, 0, 0}, 3);
             // Bridge is too short to qualify and must not merge the parallel rules.
             if (!inclined) cv::line(page, {400, 300}, {400, 312}, {0, 0, 0}, 1);
             const auto found = line_detection::detect(page, {0.1, true});
@@ -120,7 +128,7 @@ int main() {
             cv::Mat highlighted = page.clone();
             line_detection::draw(highlighted, found, cv::Scalar(0, 0, 255));
             require(highlighted.at<cv::Vec3b>(295, 350) == cv::Vec3b(0, 0, 0) &&
-                    highlighted.at<cv::Vec3b>(305, 402) == cv::Vec3b(0, 0, 0),
+                        highlighted.at<cv::Vec3b>(305, 402) == cv::Vec3b(0, 0, 0),
                     "Neighboring text-like marks must retain original color");
             require(highlighted.at<cv::Vec3b>(301, 500) == cv::Vec3b(0, 0, 255),
                     "Geometry drawing must highlight the rule center");

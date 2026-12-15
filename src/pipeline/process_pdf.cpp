@@ -17,7 +17,7 @@ struct PageResult {
     bool kept = false;
     std::vector<tables_to_json::Table> tables;
 };
-}
+} // namespace
 
 void process_pdf(const fs::path& input, size_t workers) {
     if (input.is_absolute() || !fs::is_regular_file(input))
@@ -47,18 +47,22 @@ void process_pdf(const fs::path& input, size_t workers) {
                     // A shared Poppler document is accessed only under this lock.
                     std::lock_guard<std::mutex> lock(rendering);
                     std::unique_ptr<poppler::page> page(document->create_page(index));
-                    if (!page) throw std::runtime_error("Cannot load page " + std::to_string(index + 1));
+                    if (!page)
+                        throw std::runtime_error("Cannot load page " + std::to_string(index + 1));
                     poppler::page_renderer renderer;
                     renderer.set_image_format(poppler::image::format_bgr24);
                     renderer.set_render_hint(poppler::page_renderer::antialiasing, true);
                     renderer.set_render_hint(poppler::page_renderer::text_antialiasing, true);
-                    auto rendered = renderer.render_page(page.get(), contrast_pdf::dpi, contrast_pdf::dpi);
+                    auto rendered =
+                        renderer.render_page(page.get(), contrast_pdf::dpi, contrast_pdf::dpi);
                     if (!rendered.is_valid() || rendered.format() != poppler::image::format_bgr24)
                         throw std::runtime_error("Cannot render page " + std::to_string(index + 1));
-                    image = cv::Mat(rendered.height(), rendered.width(), CV_8UC3,
-                                    rendered.data(), rendered.bytes_per_row()).clone();
+                    image = cv::Mat(rendered.height(), rendered.width(), CV_8UC3, rendered.data(),
+                                    rendered.bytes_per_row())
+                                .clone();
                 }
-                const auto gray = contrast_pdf::remove_low_contrast(image, contrast_pdf::default_threshold);
+                const auto gray =
+                    contrast_pdf::remove_low_contrast(image, contrast_pdf::default_threshold);
                 cv::cvtColor(gray, image, cv::COLOR_GRAY2BGR);
                 image = denoise_pdf::remove_noise(image);
                 const auto alignment = rotate_pdf::find_alignment(image);
@@ -84,7 +88,11 @@ void process_pdf(const fs::path& input, size_t workers) {
     // Join every worker before propagating an error or publishing results.
     std::exception_ptr error;
     for (auto& task : tasks) {
-        try { task.get(); } catch (...) { if (!error) error = std::current_exception(); }
+        try {
+            task.get();
+        } catch (...) {
+            if (!error) error = std::current_exception();
+        }
     }
     if (error) std::rethrow_exception(error);
     Json tables = Json::array();
@@ -93,11 +101,10 @@ void process_pdf(const fs::path& input, size_t workers) {
         if (!page.kept) continue;
         ++kept;
         // Match debug numbering: pages without tables were removed from its PDF.
-        for (const auto& table : page.tables)
-            tables.push_back({{"page", kept}, {"table", table}});
+        for (const auto& table : page.tables) tables.push_back({{"page", kept}, {"table", table}});
     }
     std::cout << tables.dump(2) << '\n';
     std::cout.flush();
     if (!std::cout) throw std::runtime_error("Cannot write JSON to stdout.");
 }
-}
+} // namespace parsing::process_pdf

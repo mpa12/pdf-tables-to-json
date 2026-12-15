@@ -8,8 +8,8 @@ void require(bool condition, const char* message) {
 int main() {
     try {
         cv::Mat blank(1000, 800, CV_8UC3, cv::Scalar(255, 255, 255));
-        const fs::path directory = fs::temp_directory_path() /
-                                   ("rotate-pdf-test-" + std::to_string(getpid()));
+        const fs::path directory =
+            fs::temp_directory_path() / ("rotate-pdf-test-" + std::to_string(getpid()));
         fs::create_directory(directory);
         const auto previous = fs::current_path();
         fs::current_path(directory);
@@ -35,7 +35,11 @@ int main() {
         require(first->page_rect().width() > middle->page_rect().width(),
                 "Blank page must remain in its original position without rotation");
         bool refused = false;
-        try { process_pdf("fixture.pdf"); } catch (const std::exception&) { refused = true; }
+        try {
+            process_pdf("fixture.pdf");
+        } catch (const std::exception&) {
+            refused = true;
+        }
         require(refused, "Existing output must not be overwritten");
         fs::current_path(previous);
         fs::remove_all(directory);

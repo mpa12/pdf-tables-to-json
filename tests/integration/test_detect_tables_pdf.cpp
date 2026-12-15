@@ -15,8 +15,8 @@ int main() {
         cv::line(lines, {100, 800}, {700, 800}, {0, 0, 0}, 3);
         cv::line(lines, {80, 230}, {80, 770}, {0, 0, 0}, 3);
         cv::line(lines, {720, 230}, {720, 770}, {0, 0, 0}, 3);
-        const fs::path directory = fs::temp_directory_path() /
-                                  ("detect-tables-test-" + std::to_string(getpid()));
+        const fs::path directory =
+            fs::temp_directory_path() / ("detect-tables-test-" + std::to_string(getpid()));
         require(fs::create_directory(directory), "Cannot create test directory");
         const auto previous = fs::current_path();
         fs::current_path(directory);
@@ -29,12 +29,14 @@ int main() {
             cairo_surface_finish(pdf.get());
             check_cairo(cairo_surface_status(pdf.get()));
         }
-        require(fs::is_regular_file(directory / "fixture.pdf"), "Absolute input fixture must exist");
+        require(fs::is_regular_file(directory / "fixture.pdf"),
+                "Absolute input fixture must exist");
         require(!fs::exists("output/detect_tables_docs/fixture.pdf"),
                 "Absolute input test requires an absent output");
         bool absolute_refused = false;
-        try { process_pdf(directory / "fixture.pdf"); }
-        catch (const std::runtime_error& error) {
+        try {
+            process_pdf(directory / "fixture.pdf");
+        } catch (const std::runtime_error& error) {
             require(std::string(error.what()) == "Pass a relative path to an existing PDF file.",
                     "Absolute input rejected for the wrong reason");
             absolute_refused = true;
@@ -53,8 +55,8 @@ int main() {
             require(std::abs(page->page_rect().width() - 192) < 0.3,
                     "Page width must be preserved");
             auto rendered = renderer.render_page(page.get(), 100, 100);
-            cv::Mat image(rendered.height(), rendered.width(), CV_8UC3,
-                          rendered.data(), rendered.bytes_per_row());
+            cv::Mat image(rendered.height(), rendered.width(), CV_8UC3, rendered.data(),
+                          rendered.bytes_per_row());
             int red = 0;
             for (int y = 0; y < image.rows; ++y) {
                 for (int x = 0; x < image.cols; ++x) {
@@ -66,7 +68,11 @@ int main() {
             require(has_table(image), "Retained page must contain a table");
         }
         bool refused = false;
-        try { process_pdf("fixture.pdf"); } catch (const std::exception&) { refused = true; }
+        try {
+            process_pdf("fixture.pdf");
+        } catch (const std::exception&) {
+            refused = true;
+        }
         require(refused, "Existing output must not be overwritten");
         {
             Surface pdf(cairo_pdf_surface_create("empty.pdf", 192, 240), cairo_surface_destroy);

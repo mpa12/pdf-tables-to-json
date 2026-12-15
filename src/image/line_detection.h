@@ -26,4 +26,4 @@ Result detect(const cv::Mat& image, Options options);
 // Explicit, geometry-only rasterization. No source ink lookup or dilation.
 cv::Mat rasterize(const Result& result, cv::Size size);
 void draw(cv::Mat& image, const Result& result, cv::Scalar color);
-}
+} // namespace line_detection

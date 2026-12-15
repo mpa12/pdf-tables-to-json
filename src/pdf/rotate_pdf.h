@@ -30,9 +30,9 @@ struct Alignment {
 };
 std::optional<Alignment> find_alignment(const cv::Mat& image);
 cv::Mat rotate_image(const cv::Mat& image, double angle);
-using pdf::Surface;
-using pdf::Context;
-using pdf::check_cairo;
 using pdf::append_page;
+using pdf::check_cairo;
+using pdf::Context;
+using pdf::Surface;
 void process_pdf(const fs::path& input);
-}
+} // namespace parsing::rotate_pdf

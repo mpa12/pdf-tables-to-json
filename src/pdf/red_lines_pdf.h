@@ -22,9 +22,9 @@ namespace fs = std::filesystem;
 constexpr double dpi = 300.0;
 constexpr double minimum_fraction = 0.10;
 cv::Mat highlight_lines(const cv::Mat& image);
-using pdf::Surface;
-using pdf::Context;
-using pdf::check_cairo;
 using pdf::append_page;
+using pdf::check_cairo;
+using pdf::Context;
+using pdf::Surface;
 void process_pdf(const fs::path& input);
-}
+} // namespace parsing::red_lines_pdf

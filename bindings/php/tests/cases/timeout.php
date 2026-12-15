@@ -12,7 +12,7 @@ $cases['timeout cleans workspace'] = static function (string $root): void {
     same([], glob($root.'/work/*'), 'Timeout cleanup');
 };
 $cases['timeout terminates ready descendant'] = static function (string $root): void {
-    if (PHP_OS_FAMILY !== 'Linux' || !function_exists('posix_kill') || !is_executable('/bin/setsid') || !is_readable('/proc/self/stat')) {
+    if (PHP_OS_FAMILY !== 'Linux' || ! function_exists('posix_kill') || ! is_executable('/bin/setsid') || ! is_readable('/proc/self/stat')) {
         throw new SkippedTest('Requires Linux /proc, posix_kill and /bin/setsid.');
     }
     [, $input] = fixture($root, 'descendant');
@@ -27,15 +27,21 @@ $cases['timeout terminates ready descendant'] = static function (string $root): 
             $stat = @file_get_contents('/proc/'.$pid.'/stat');
             // A zombie has terminated, but may await reaping by the container init.
             $terminated = $stat === false || preg_match('/\) [ZX] /', $stat) === 1;
-            if ($terminated) { break; }
+            if ($terminated) {
+                break;
+            }
             usleep(20000);
         } while (microtime(true) < $deadline);
         check($terminated, 'Ready descendant must be terminated, not merely silent');
         same([], glob($root.'/work/*'), 'Descendant timeout cleanup');
     } finally {
         // Also clean up on a regression, without turning a failed assertion into a pass.
-        if ($pid === null && is_file($input.'.ready')) { $pid = (int) file_get_contents($input.'.ready'); }
-        if ($pid !== null && $pid > 1) { @posix_kill($pid, 9); }
+        if ($pid === null && is_file($input.'.ready')) {
+            $pid = (int) file_get_contents($input.'.ready');
+        }
+        if ($pid !== null && $pid > 1) {
+            @posix_kill($pid, 9);
+        }
     }
 };
 

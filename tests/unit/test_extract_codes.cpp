@@ -31,7 +31,11 @@ int main() {
         require(extract_codes(Json::array()).empty(), "Empty input must produce []");
         for (const auto* invalid : {"{}", "[{}]", "[{\"table\":[1]}]", "[{\"table\":[[true]]}]"}) {
             bool refused = false;
-            try { extract_codes(Json::parse(invalid)); } catch (const std::exception&) { refused = true; }
+            try {
+                extract_codes(Json::parse(invalid));
+            } catch (const std::exception&) {
+                refused = true;
+            }
             require(refused, "Invalid table structure must be rejected");
         }
         std::cout << "All code extraction tests passed\n";

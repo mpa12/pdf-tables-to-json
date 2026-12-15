@@ -8,7 +8,8 @@ using namespace parsing::process_pdf;
 namespace {
 class SilenceDiagnostics {
     int saved;
-public:
+
+  public:
     SilenceDiagnostics() : saved(dup(STDERR_FILENO)) {
         if (saved == -1) throw std::runtime_error("Cannot save stderr.");
         const int sink = open("/dev/null", O_WRONLY);
@@ -26,7 +27,7 @@ public:
     SilenceDiagnostics(const SilenceDiagnostics&) = delete;
     SilenceDiagnostics& operator=(const SilenceDiagnostics&) = delete;
 };
-}
+} // namespace
 
 int main(int argc, char** argv) {
     const int protocol_status = parsing::cli::handle_request(argc, argv, "process_pdf");

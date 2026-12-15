@@ -9,15 +9,14 @@ void validate_options(int max_area, int threshold) {
     }
 }
 
-cv::Mat remove_noise(const cv::Mat& image, int max_area,
-                     int threshold) {
+cv::Mat remove_noise(const cv::Mat& image, int max_area, int threshold) {
     validate_options(max_area, threshold);
     cv::Mat gray, foreground, labels, stats, centroids;
     cv::cvtColor(image, gray, cv::COLOR_BGR2GRAY);
     // Include pale edges in each component so removed specks leave no dark halo.
     cv::compare(gray, threshold, foreground, cv::CMP_LT);
-    const int count = cv::connectedComponentsWithStats(foreground, labels, stats, centroids,
-                                                       8, CV_32S);
+    const int count =
+        cv::connectedComponentsWithStats(foreground, labels, stats, centroids, 8, CV_32S);
     std::vector<unsigned char> remove(count, 0);
     for (int label = 1; label < count; ++label) {
         remove[label] = stats.at<int>(label, cv::CC_STAT_AREA) <= max_area;
@@ -53,7 +52,4 @@ cv::Mat remove_noise(const cv::Mat& image, int max_area,
     return result;
 }
 
-
-
-
-}
+} // namespace parsing::denoise_pdf

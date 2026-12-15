@@ -10,23 +10,24 @@ final class Workspace
     public static function remove(string $directory): void
     {
         if (is_link($directory)) {
-            if (!unlink($directory)) {
+            if (! unlink($directory)) {
                 throw new \RuntimeException("Cannot remove workspace link: {$directory}");
             }
+
             return;
         }
-        if (!is_dir($directory)) {
+        if (! is_dir($directory)) {
             return;
         }
         foreach (new \FilesystemIterator($directory, \FilesystemIterator::SKIP_DOTS) as $entry) {
             $path = $entry->getPathname();
-            if ($entry->isDir() && !$entry->isLink()) {
+            if ($entry->isDir() && ! $entry->isLink()) {
                 self::remove($path);
-            } elseif (!unlink($path)) {
+            } elseif (! unlink($path)) {
                 throw new \RuntimeException("Cannot remove workspace file: {$path}");
             }
         }
-        if (!rmdir($directory)) {
+        if (! rmdir($directory)) {
             throw new \RuntimeException("Cannot remove workspace: {$directory}");
         }
     }

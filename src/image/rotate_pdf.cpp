@@ -15,8 +15,10 @@ struct RuleVote {
     }
     void add(double along, double across) {
         ++count;
-        x += along; y += across;
-        xx += along * along; xy += along * across;
+        x += along;
+        y += across;
+        xx += along * along;
+        xy += along * across;
     }
 };
 
@@ -31,11 +33,17 @@ std::vector<RuleVote> alignment_votes(const cv::Mat& image) {
         const bool horizontal = segment.horizontal;
         double lo = horizontal ? e[0] : e[1], hi = horizontal ? e[2] : e[3];
         double first = horizontal ? e[1] : e[0], last = horizontal ? e[3] : e[2];
-        if (lo > hi) { std::swap(lo, hi); std::swap(first, last); }
+        if (lo > hi) {
+            std::swap(lo, hi);
+            std::swap(first, last);
+        }
         if (hi - lo < 1) continue;
         const int along_size = horizontal ? ink.cols : ink.rows;
         const int across_size = horizontal ? ink.rows : ink.cols;
-        struct Sample { double along, across; int width; };
+        struct Sample {
+            double along, across;
+            int width;
+        };
         std::vector<Sample> samples;
         std::vector<int> widths;
         // Fixed work per seed. Stay within its span; only search three pixels
@@ -46,7 +54,7 @@ std::vector<RuleVote> alignment_votes(const cv::Mat& image) {
             const int across = cvRound(first + (last - first) * i / 80.0);
             const auto dark = [&](int p) {
                 return along >= 0 && along < along_size && p >= 0 && p < across_size &&
-                    (horizontal ? ink.at<uchar>(p, along) : ink.at<uchar>(along, p));
+                       (horizontal ? ink.at<uchar>(p, along) : ink.at<uchar>(along, p));
             };
             int seed = across;
             if (!dark(seed)) {
@@ -54,7 +62,9 @@ std::vector<RuleVote> alignment_votes(const cv::Mat& image) {
                 for (int d = 1; d <= 3 && !found; ++d) {
                     for (int sign : {-1, 1}) {
                         if (dark(across + sign * d)) {
-                            seed = across + sign * d; found = true; break;
+                            seed = across + sign * d;
+                            found = true;
+                            break;
                         }
                     }
                 }
@@ -101,10 +111,13 @@ std::vector<RuleVote> alignment_votes(const cv::Mat& image) {
             };
             if (std::max(distance(start), distance(end)) > 1.5) continue;
             rule.count += vote.count;
-            rule.x += vote.x; rule.y += vote.y;
-            rule.xx += vote.xx; rule.xy += vote.xy;
+            rule.x += vote.x;
+            rule.y += vote.y;
+            rule.xx += vote.xx;
+            rule.xy += vote.xy;
             rule.fit();
-            rule.lo = std::min(rule.lo, lo); rule.hi = std::max(rule.hi, hi);
+            rule.lo = std::min(rule.lo, lo);
+            rule.hi = std::max(rule.hi, hi);
             merged = true;
             break;
         }
@@ -119,8 +132,13 @@ std::optional<Alignment> find_alignment(const cv::Mat& image) {
     size_t horizontal_count = 0, vertical_count = 0;
     for (const auto& rule : alignment_votes(image)) {
         const double angle = std::atan(rule.slope) * 180 / CV_PI;
-        if (rule.horizontal) { horizontal_sum += angle; ++horizontal_count; }
-        else { vertical_sum -= angle; ++vertical_count; }
+        if (rule.horizontal) {
+            horizontal_sum += angle;
+            ++horizontal_count;
+        } else {
+            vertical_sum -= angle;
+            ++vertical_count;
+        }
     }
     if (!horizontal_count && !vertical_count) return std::nullopt;
     // Equal weight per recovered physical rule (including true zero slopes),
@@ -146,7 +164,4 @@ cv::Mat rotate_image(const cv::Mat& image, double angle) {
     return rotated;
 }
 
-
-
-
-}
+} // namespace parsing::rotate_pdf

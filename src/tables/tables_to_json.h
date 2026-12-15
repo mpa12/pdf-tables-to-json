@@ -45,4 +45,4 @@ std::vector<Table> extract_page(poppler::page& page);
 std::string json_string(const std::string& value);
 void write_table(std::ostream& out, int page, const Table& table);
 void process_pdf(const fs::path& input);
-}
+} // namespace parsing::tables_to_json

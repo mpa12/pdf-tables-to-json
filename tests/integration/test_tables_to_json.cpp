@@ -15,15 +15,18 @@ int main() {
     try {
         cairo_surface_t* surface = cairo_pdf_surface_create("sample.pdf", 400, 400);
         cairo_t* context = cairo_create(surface);
-        cairo_select_font_face(context, "DejaVu Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+        cairo_select_font_face(context, "DejaVu Sans", CAIRO_FONT_SLANT_NORMAL,
+                               CAIRO_FONT_WEIGHT_NORMAL);
         cairo_set_font_size(context, 12);
         for (int page = 0; page < 2; ++page) {
             cairo_set_line_width(context, 0.6);
             for (double x : {10., 190., 350.}) {
-                cairo_move_to(context, x, 20); cairo_line_to(context, x, 70);
+                cairo_move_to(context, x, 20);
+                cairo_line_to(context, x, 70);
             }
             for (double y : {20., 45., 70.}) {
-                cairo_move_to(context, 10, y); cairo_line_to(context, 350, y);
+                cairo_move_to(context, 10, y);
+                cairo_line_to(context, 350, y);
             }
             cairo_stroke(context);
             cairo_move_to(context, 20, 40);
@@ -46,23 +49,34 @@ int main() {
         require(input.is_open(), "Open exported JSON");
         const auto json = nlohmann::json::parse(input);
         const Table expected_table = {{"Item", "Price"}, {"Apple", "10"}};
-        require(json == nlohmann::json::array({
-                    {{"page", 1}, {"table", expected_table}},
-                    {{"page", 2}, {"table", expected_table}}}),
+        require(json == nlohmann::json::array({{{"page", 1}, {"table", expected_table}},
+                                               {{"page", 2}, {"table", expected_table}}}),
                 "Export complete ordered tables, number pages and skip the blank page");
         bool rejected = false;
-        try { process_pdf("sample.pdf"); } catch (const std::exception&) { rejected = true; }
+        try {
+            process_pdf("sample.pdf");
+        } catch (const std::exception&) {
+            rejected = true;
+        }
         require(rejected, "Reject overwrite");
         fs::copy_file("sample.pdf", "absolute-only.pdf");
         require(!fs::exists("output/json_docs/absolute-only.json"),
                 "Absolute-path rejection has no output conflict");
         rejected = false;
-        try { process_pdf(fs::absolute("absolute-only.pdf")); } catch (const std::exception&) { rejected = true; }
+        try {
+            process_pdf(fs::absolute("absolute-only.pdf"));
+        } catch (const std::exception&) {
+            rejected = true;
+        }
         require(rejected, "Reject absolute path");
         require(!fs::exists("output/json_docs/absolute-only.json"),
                 "Rejected absolute path creates no output");
         rejected = false;
-        try { process_pdf("missing.pdf"); } catch (const std::exception&) { rejected = true; }
+        try {
+            process_pdf("missing.pdf");
+        } catch (const std::exception&) {
+            rejected = true;
+        }
         require(rejected, "Reject missing file");
         fs::current_path(original);
         fs::remove_all(directory);

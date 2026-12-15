@@ -3,8 +3,6 @@
 
 namespace parsing::extract_codes {
 
-
-
 std::string trim(const std::string& value) {
     const auto first = value.find_first_not_of(" \t\r\n");
     if (first == std::string::npos) return "";
@@ -13,7 +11,8 @@ std::string trim(const std::string& value) {
 
 size_t value_count(const std::string& code) {
     if (code == "1210" || code == "1230" || code == "1400" || code == "1500") return 3;
-    if (code == "2330" || code == "2400" || code == "4100" || code == "4200" || code == "4300") return 2;
+    if (code == "2330" || code == "2400" || code == "4100" || code == "4200" || code == "4300")
+        return 2;
     return 0;
 }
 
@@ -31,7 +30,8 @@ Json extract_codes(const Json& tables) {
             }
             for (size_t column = 0; column < row.size(); ++column) {
                 const auto& cell = row[column];
-                const std::string code = cell.is_string() ? trim(cell.get<std::string>()) : cell.dump();
+                const std::string code =
+                    cell.is_string() ? trim(cell.get<std::string>()) : cell.dump();
                 const size_t count = value_count(code);
                 if (!count) continue;
                 Json values = Json::array();
@@ -64,12 +64,14 @@ void process_json(const fs::path& input) {
     name.replace_extension(".json");
     const fs::path output = fs::path("output/codes") / name;
     if (fs::exists(fs::symlink_status(output)))
-        throw std::runtime_error("Output already exists; move or remove it first: " + output.string());
+        throw std::runtime_error("Output already exists; move or remove it first: " +
+                                 output.string());
     std::ifstream in(input, std::ios::binary);
     if (!in) throw std::runtime_error("Cannot open input JSON.");
     const auto result = extract_codes(Json::parse(in));
     fs::create_directories(output.parent_path());
-    io::Temporary temporary_owner(output.string() + ".tmp.XXXXXX", false, "Cannot create temporary JSON file.");
+    io::Temporary temporary_owner(output.string() + ".tmp.XXXXXX", false,
+                                  "Cannot create temporary JSON file.");
     const fs::path& temporary = temporary_owner.path();
     try {
         std::ofstream out;
@@ -87,4 +89,4 @@ void process_json(const fs::path& input) {
     std::cout << "Saved: " << output.string() << '\n';
 }
 
-}
+} // namespace parsing::extract_codes

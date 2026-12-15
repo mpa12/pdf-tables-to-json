@@ -10,7 +10,7 @@ final class SkippedTest extends RuntimeException {}
 
 function check(bool $condition, string $message): void
 {
-    if (!$condition) {
+    if (! $condition) {
         throw new RuntimeException($message);
     }
 }
@@ -26,6 +26,7 @@ function raises(string $class, callable $call): Throwable
         $call();
     } catch (Throwable $error) {
         check($error instanceof $class, 'Expected '.$class.', got '.$error::class.': '.$error->getMessage());
+
         return $error;
     }
     throw new RuntimeException('Expected '.$class.' to be thrown.');
@@ -35,6 +36,7 @@ function operationError(callable $call, string $code): OperationException
 {
     $error = raises(OperationException::class, $call);
     same($code, $error->errorCode, 'Error code');
+
     return $error;
 }
 
@@ -49,6 +51,7 @@ function fixture(string $root, string $mode = 'ok'): array
     }
     $input = $root.'/input ; $(no-shell).pdf';
     file_put_contents($input, $mode);
+
     return [new PdfTablesToJson($root.'/bin', $root.'/work'), $input];
 }
 
@@ -59,7 +62,7 @@ function readJson(string $path): array
 
 function linkOrSkip(string $target, string $link): void
 {
-    if (!function_exists('symlink') || !@symlink($target, $link)) {
+    if (! function_exists('symlink') || ! @symlink($target, $link)) {
         throw new SkippedTest('Filesystem symlinks are unavailable.');
     }
 }
@@ -87,13 +90,13 @@ function runTests(array $cases): void
             }
         }
         if ($failure !== null) {
-            ++$failed;
+            $failed++;
             fwrite(STDERR, "FAIL {$name}: {$failure->getMessage()}\n");
         } elseif ($skip !== null) {
-            ++$skipped;
+            $skipped++;
             fwrite(STDOUT, "SKIP {$name}: {$skip}\n");
         } else {
-            ++$passed;
+            $passed++;
             fwrite(STDOUT, "PASS {$name}\n");
         }
     }

@@ -15,4 +15,4 @@ std::string trim(const std::string& value);
 size_t value_count(const std::string& code);
 Json extract_codes(const Json& tables);
 void process_json(const fs::path& input);
-}
+} // namespace parsing::extract_codes

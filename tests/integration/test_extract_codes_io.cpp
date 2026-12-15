@@ -34,18 +34,36 @@ int main() {
         const auto previous = fs::current_path();
         fs::current_path(directory);
         const fs::path source = "scan with spaces.json";
-        { std::ofstream out(source); out << input; }
+        {
+            std::ofstream out(source);
+            out << input;
+        }
         process_json(source);
         Json saved;
-        { std::ifstream in(fs::path("output/codes") / source); in >> saved; }
+        {
+            std::ifstream in(fs::path("output/codes") / source);
+            in >> saved;
+        }
         require(saved == expected, "Output file does not match");
         bool refused = false;
-        try { process_json(source); } catch (const std::exception&) { refused = true; }
+        try {
+            process_json(source);
+        } catch (const std::exception&) {
+            refused = true;
+        }
         require(refused, "Existing output must not be overwritten");
-        { std::ofstream out("invalid.json"); out << "[broken"; }
+        {
+            std::ofstream out("invalid.json");
+            out << "[broken";
+        }
         refused = false;
-        try { process_json("invalid.json"); } catch (const std::exception&) { refused = true; }
-        require(refused && !fs::exists("output/codes/invalid.json"), "Invalid JSON must not create output");
+        try {
+            process_json("invalid.json");
+        } catch (const std::exception&) {
+            refused = true;
+        }
+        require(refused && !fs::exists("output/codes/invalid.json"),
+                "Invalid JSON must not create output");
         fs::current_path(previous);
         fs::remove_all(directory);
         std::cout << "All code extraction tests passed\n";

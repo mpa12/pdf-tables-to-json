@@ -5,14 +5,9 @@
 
 namespace parsing::text_layer_pdf {
 
-
-
-
-
-
 void run_qpdf(const std::vector<std::string>& arguments) {
-    const int status = io::run_process("qpdf", arguments, true,
-        "Cannot start qpdf.", "Cannot assemble text layer (qpdf failed).");
+    const int status = io::run_process("qpdf", arguments, true, "Cannot start qpdf.",
+                                       "Cannot assemble text layer (qpdf failed).");
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
         throw std::runtime_error("Cannot assemble text layer (qpdf failed).");
 }
@@ -30,8 +25,8 @@ fs::path merge_regions(const fs::path& regions, size_t count, const fs::path& di
     };
     for (size_t i = 0; i < count; ++i) {
         const auto path = next_path();
-        run_qpdf({"--empty", "--pages", regions.string(), std::to_string(i + 1),
-                  "--", path.string()});
+        run_qpdf(
+            {"--empty", "--pages", regions.string(), std::to_string(i + 1), "--", path.string()});
         level.push_back(path);
     }
     while (level.size() > 1) {
@@ -42,8 +37,7 @@ fs::path merge_regions(const fs::path& regions, size_t count, const fs::path& di
                 continue;
             }
             const auto path = next_path();
-            run_qpdf({level[i].string(), "--overlay", level[i + 1].string(),
-                      "--", path.string()});
+            run_qpdf({level[i].string(), "--overlay", level[i + 1].string(), "--", path.string()});
             fs::remove(level[i]);
             fs::remove(level[i + 1]);
             next.push_back(path);
@@ -66,7 +60,8 @@ std::vector<cv::Rect> find_cells(const cv::Mat& mask) {
         // Only closed, approximately rectangular holes are cells. Missing dividers
         // naturally produce merged cells; do not invent boundaries from whitespace.
         if (bounds.width < 12 || bounds.height < 12 ||
-            std::abs(cv::contourArea(contours[i])) < 0.85 * bounds.area()) continue;
+            std::abs(cv::contourArea(contours[i])) < 0.85 * bounds.area())
+            continue;
         std::vector<cv::Point> corners;
         cv::approxPolyDP(contours[i], corners, 0.015 * cv::arcLength(contours[i], true), true);
         if (corners.size() != 4 || !cv::isContourConvex(corners)) continue;
@@ -77,7 +72,8 @@ std::vector<cv::Rect> find_cells(const cv::Mat& mask) {
         }
         if (!aligned) continue;
         bool overlaps = false;
-        for (const auto& cell : cells) if ((cell & bounds).area() > 0) overlaps = true;
+        for (const auto& cell : cells)
+            if ((cell & bounds).area() > 0) overlaps = true;
         if (!overlaps) cells.push_back(bounds);
     }
     std::sort(cells.begin(), cells.end(), [](const cv::Rect& a, const cv::Rect& b) {
@@ -116,8 +112,8 @@ PixPtr make_pix(const cv::Mat& rgb) {
     return image;
 }
 
-void recognize_region(tesseract::TessBaseAPI& ocr, tesseract::TessPDFRenderer& pdf,
-                      PIX* image, const cv::Rect& region, tesseract::PageSegMode mode) {
+void recognize_region(tesseract::TessBaseAPI& ocr, tesseract::TessPDFRenderer& pdf, PIX* image,
+                      const cv::Rect& region, tesseract::PageSegMode mode) {
     ocr.SetPageSegMode(mode);
     ocr.SetImage(image);
     ocr.SetSourceResolution(dpi);
@@ -129,12 +125,11 @@ void recognize_region(tesseract::TessBaseAPI& ocr, tesseract::TessPDFRenderer& p
     ocr.Clear();
 }
 
-std::vector<parsing::tables_to_json::Word> recognize_image(
-    const cv::Mat& bgr, tesseract::TessBaseAPI& ocr, int image_dpi) {
+std::vector<parsing::tables_to_json::Word>
+recognize_image(const cv::Mat& bgr, tesseract::TessBaseAPI& ocr, int image_dpi) {
     if (bgr.empty() || bgr.dims != 2 || bgr.type() != CV_8UC3)
         throw std::invalid_argument("OCR expects a nonempty CV_8UC3 BGR image.");
-    if (image_dpi <= 0)
-        throw std::invalid_argument("OCR image DPI must be positive.");
+    if (image_dpi <= 0) throw std::invalid_argument("OCR image DPI must be positive.");
 
     cv::Mat rgb;
     cv::cvtColor(bgr, rgb, cv::COLOR_BGR2RGB);
@@ -159,16 +154,14 @@ std::vector<parsing::tables_to_json::Word> recognize_image(
 
     std::vector<parsing::tables_to_json::Word> words;
     const double scale = 72.0 / image_dpi;
-    const auto recognize = [&](PIX* image, const cv::Rect& region,
-                               tesseract::PageSegMode mode) {
+    const auto recognize = [&](PIX* image, const cv::Rect& region, tesseract::PageSegMode mode) {
         // make_pix defaults to the PDF pipeline's DPI; this input may differ.
         pixSetResolution(image, image_dpi, image_dpi);
         ocr.SetPageSegMode(mode);
         ocr.SetImage(image);
         ocr.SetSourceResolution(image_dpi);
         ocr.SetRectangle(region.x, region.y, region.width, region.height);
-        if (ocr.Recognize(nullptr) != 0)
-            throw std::runtime_error("Cannot recognize OCR region.");
+        if (ocr.Recognize(nullptr) != 0) throw std::runtime_error("Cannot recognize OCR region.");
         {
             std::unique_ptr<tesseract::ResultIterator> iterator(ocr.GetIterator());
             if (iterator) {
@@ -180,8 +173,8 @@ std::vector<parsing::tables_to_json::Word> recognize_image(
                         continue;
                     // BoundingBox already includes SetRectangle's offset since
                     // SetImage received the full page, not a cropped cell.
-                    words.push_back({left * scale, top * scale, right * scale,
-                                     bottom * scale, text.get()});
+                    words.push_back(
+                        {left * scale, top * scale, right * scale, bottom * scale, text.get()});
                 } while (iterator->Next(tesseract::RIL_WORD));
             }
         }
@@ -191,8 +184,7 @@ std::vector<parsing::tables_to_json::Word> recognize_image(
     auto outside_image = make_pix(outside);
     recognize(outside_image.get(), {0, 0, rgb.cols, rgb.rows}, tesseract::PSM_AUTO);
     auto cell_image = make_pix(cleaned);
-    for (const auto& cell : cells)
-        recognize(cell_image.get(), cell, tesseract::PSM_SINGLE_BLOCK);
+    for (const auto& cell : cells) recognize(cell_image.get(), cell, tesseract::PSM_SINGLE_BLOCK);
     return words;
 }
 
@@ -210,7 +202,8 @@ void process_pdf(const fs::path& input, const std::string& languages) {
     tesseract::TessBaseAPI ocr;
     if (ocr.Init(nullptr, languages.c_str(), tesseract::OEM_LSTM_ONLY) != 0)
         throw std::runtime_error("Cannot initialize OCR languages: " + languages);
-    io::Temporary temporary_owner((fs::absolute(output.parent_path()) / ".ocr-XXXXXX").string(), true, "Cannot create temporary directory.");
+    io::Temporary temporary_owner((fs::absolute(output.parent_path()) / ".ocr-XXXXXX").string(),
+                                  true, "Cannot create temporary directory.");
     const fs::path& temporary = temporary_owner.path();
     try {
         poppler::page_renderer renderer;
@@ -224,8 +217,8 @@ void process_pdf(const fs::path& input, const std::string& languages) {
             auto rendered = renderer.render_page(page.get(), dpi, dpi);
             if (!rendered.is_valid() || rendered.format() != poppler::image::format_rgb24)
                 throw std::runtime_error("Cannot render page.");
-            cv::Mat rgb(rendered.height(), rendered.width(), CV_8UC3,
-                        rendered.data(), rendered.bytes_per_row());
+            cv::Mat rgb(rendered.height(), rendered.width(), CV_8UC3, rendered.data(),
+                        rendered.bytes_per_row());
             cv::Mat bgr;
             cv::cvtColor(rgb, bgr, cv::COLOR_RGB2BGR);
             // The shorter detection threshold retains local cell dividers.
@@ -246,22 +239,24 @@ void process_pdf(const fs::path& input, const std::string& languages) {
                 auto cell_image = make_pix(cleaned);
                 for (const auto& cell : cells)
                     recognize_region(ocr, pdf, cell_image.get(), cell, tesseract::PSM_SINGLE_BLOCK);
-                if (!pdf.EndDocument() || !pdf.happy()) throw std::runtime_error("Cannot finish text PDF.");
+                if (!pdf.EndDocument() || !pdf.happy())
+                    throw std::runtime_error("Cannot finish text PDF.");
             }
             const auto combined = merge_regions(base + ".pdf", cells.size() + 1, temporary,
                                                 "page-" + std::to_string(index));
             pages.push_back(combined.string());
             pages.push_back("1");
             fs::remove(base + ".pdf");
-            std::cout << "Page " << index + 1 << '/' << document->pages() << ": "
-                      << cells.size() << " cells recognized, outside text processed\n";
+            std::cout << "Page " << index + 1 << '/' << document->pages() << ": " << cells.size()
+                      << " cells recognized, outside text processed\n";
         }
         const auto layer = temporary / "text.pdf";
         pages.push_back("--");
         pages.push_back(layer.string());
         run_qpdf(pages);
         const auto result = temporary / "result.pdf";
-        run_qpdf({fs::absolute(input).string(), "--overlay", layer.string(), "--", result.string()});
+        run_qpdf(
+            {fs::absolute(input).string(), "--overlay", layer.string(), "--", result.string()});
         io::publish(result, output);
         fs::remove_all(temporary);
     } catch (...) {
@@ -272,4 +267,4 @@ void process_pdf(const fs::path& input, const std::string& languages) {
     std::cout << "Saved: " << output.string() << '\n';
 }
 
-}
+} // namespace parsing::text_layer_pdf

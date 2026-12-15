@@ -23,7 +23,11 @@ int main() {
         require(binary.at<unsigned char>(0, 0) == 0 && binary.at<unsigned char>(0, 1) == 255,
                 "Convert to grayscale before thresholding");
         bool refused = false;
-        try { remove_low_contrast(ramp, 256); } catch (const std::exception&) { refused = true; }
+        try {
+            remove_low_contrast(ramp, 256);
+        } catch (const std::exception&) {
+            refused = true;
+        }
         require(refused, "Invalid threshold must be rejected");
         std::cout << "All tests passed\n";
         return 0;

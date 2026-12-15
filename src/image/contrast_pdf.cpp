@@ -12,7 +12,4 @@ cv::Mat remove_low_contrast(const cv::Mat& image, int threshold) {
     return binary;
 }
 
-
-
-
-}
+} // namespace parsing::contrast_pdf

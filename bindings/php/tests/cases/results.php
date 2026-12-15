@@ -25,7 +25,7 @@ $cases['result lifetime and cleanup isolation'] = static function (string $root)
     same(0700, fileperms($workspace) & 0777, 'Private workspace');
     $a->cleanup();
     $a->cleanup();
-    check(!file_exists($workspace), 'Idempotent explicit cleanup');
+    check(! file_exists($workspace), 'Idempotent explicit cleanup');
     check(is_file($b->outputPath()), 'Other result survives');
     $retained = $b->workspaceDirectory();
     unset($b);

@@ -20,7 +20,8 @@ void fixture(const fs::path& path, bool tables) {
         cairo_paint(context);
         if (tables && page != 1) {
             cairo_set_source_rgb(context, 0, 0, 0);
-            cairo_select_font_face(context, "DejaVu Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+            cairo_select_font_face(context, "DejaVu Sans", CAIRO_FONT_SLANT_NORMAL,
+                                   CAIRO_FONT_WEIGHT_NORMAL);
             cairo_set_font_size(context, 16);
             cairo_move_to(context, 150, 210);
             cairo_show_text(context, page == 0 ? "FIRST" : "LAST");

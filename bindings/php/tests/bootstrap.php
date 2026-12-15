@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 $autoload = getenv('PDF_TOOLS_AUTOLOAD') ?: __DIR__.'/../vendor/autoload.php';
-if (!is_file($autoload)) {
+if (! is_file($autoload)) {
     throw new RuntimeException('Install package dependencies or set PDF_TOOLS_AUTOLOAD explicitly to a Composer autoloader containing symfony/process.');
 }
 require $autoload;

@@ -14,12 +14,31 @@ final class OperationResult implements \JsonSerializable
         private readonly ?bool $tables,
     ) {}
 
-    public function data(): array { return $this->resultData ?? []; }
+    public function data(): array
+    {
+        return $this->resultData ?? [];
+    }
+
     /** @return array<string, string> */
-    public function artifacts(): array { return $this->resultArtifacts; }
-    public function hasTables(): ?bool { return $this->tables; }
-    public function outputPath(): ?string { return $this->resultArtifacts['output'] ?? null; }
-    public function workspaceDirectory(): string { return $this->workspace; }
+    public function artifacts(): array
+    {
+        return $this->resultArtifacts;
+    }
+
+    public function hasTables(): ?bool
+    {
+        return $this->tables;
+    }
+
+    public function outputPath(): ?string
+    {
+        return $this->resultArtifacts['output'] ?? null;
+    }
+
+    public function workspaceDirectory(): string
+    {
+        return $this->workspace;
+    }
 
     public function toArray(): array
     {
@@ -31,6 +50,7 @@ final class OperationResult implements \JsonSerializable
         if ($this->tables !== null) {
             $result['hasTables'] = $this->tables;
         }
+
         return $result;
     }
 
@@ -38,6 +58,7 @@ final class OperationResult implements \JsonSerializable
     {
         $result = $this->toArray();
         $result['artifacts'] = (object) $this->resultArtifacts;
+
         return $result;
     }
 
@@ -47,5 +68,8 @@ final class OperationResult implements \JsonSerializable
     }
 
     /** Explicit and idempotent. Never removes a caller-supplied output. */
-    public function cleanup(): void { Workspace::remove($this->workspace); }
+    public function cleanup(): void
+    {
+        Workspace::remove($this->workspace);
+    }
 }

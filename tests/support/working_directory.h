@@ -7,7 +7,7 @@
 namespace test_support {
 
 class WorkingDirectory {
-public:
+  public:
     WorkingDirectory() : previous_(std::filesystem::current_path()) {
         char pattern[] = "/tmp/parsing-test-XXXXXX";
         if (!mkdtemp(pattern)) throw std::runtime_error("Cannot create test directory");
@@ -29,7 +29,7 @@ public:
     WorkingDirectory(const WorkingDirectory&) = delete;
     WorkingDirectory& operator=(const WorkingDirectory&) = delete;
 
-private:
+  private:
     std::filesystem::path previous_;
     std::filesystem::path directory_;
 };

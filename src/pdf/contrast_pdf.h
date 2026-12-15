@@ -20,9 +20,9 @@ namespace fs = std::filesystem;
 constexpr double dpi = 300.0;
 constexpr int default_threshold = 180;
 cv::Mat remove_low_contrast(const cv::Mat& image, int threshold);
-using pdf::Surface;
-using pdf::Context;
-using pdf::check_cairo;
 using pdf::append_page;
+using pdf::check_cairo;
+using pdf::Context;
+using pdf::Surface;
 void process_pdf(const fs::path& input, int threshold = default_threshold);
-}
+} // namespace parsing::contrast_pdf

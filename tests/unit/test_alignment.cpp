@@ -30,30 +30,32 @@ int main() {
                         "Rotation must not crop the page");
             }
         }
-        for (bool vertical : {false, true}) for (int thickness : {1, 3, 9}) {
-            for (double angle : {-5.0, -3.0, -1.0, 1.0, 3.0, 5.0}) {
-                cv::Mat page = blank.clone();
-                cv::line(page, vertical ? cv::Point(400, 150) : cv::Point(100, 500),
-                         vertical ? cv::Point(400, 850) : cv::Point(700, 500), {0, 0, 0}, thickness);
-                auto skewed = rotate_image(page, angle);
-                auto found = find_alignment(skewed);
-                require(found && std::abs(found->angle + angle) < 0.2,
-                        "Shallow thick rule must not be outvoted by axis fragments");
-                // A genuine nearby axis rule still gets its own vote.
-                cv::line(skewed, vertical ? cv::Point(350, 150) : cv::Point(100, 450),
-                         vertical ? cv::Point(350, 850) : cv::Point(700, 450), {0, 0, 0}, 3);
-                const auto geometry = line_detection::detect(skewed, {0.1, false});
-                int axis = 0;
-                for (const auto& segment : geometry.segments) axis += segment.angle == 0;
-                require(axis == 1, "Genuine neighboring axis rule must survive reconciliation");
+        for (bool vertical : {false, true})
+            for (int thickness : {1, 3, 9}) {
+                for (double angle : {-5.0, -3.0, -1.0, 1.0, 3.0, 5.0}) {
+                    cv::Mat page = blank.clone();
+                    cv::line(page, vertical ? cv::Point(400, 150) : cv::Point(100, 500),
+                             vertical ? cv::Point(400, 850) : cv::Point(700, 500), {0, 0, 0},
+                             thickness);
+                    auto skewed = rotate_image(page, angle);
+                    auto found = find_alignment(skewed);
+                    require(found && std::abs(found->angle + angle) < 0.2,
+                            "Shallow thick rule must not be outvoted by axis fragments");
+                    // A genuine nearby axis rule still gets its own vote.
+                    cv::line(skewed, vertical ? cv::Point(350, 150) : cv::Point(100, 450),
+                             vertical ? cv::Point(350, 850) : cv::Point(700, 450), {0, 0, 0}, 3);
+                    const auto geometry = line_detection::detect(skewed, {0.1, false});
+                    int axis = 0;
+                    for (const auto& segment : geometry.segments) axis += segment.angle == 0;
+                    require(axis == 1, "Genuine neighboring axis rule must survive reconciliation");
+                }
             }
-        }
         for (bool vertical : {false, true}) {
             cv::Mat page(1000, 1000, CV_8UC3, cv::Scalar(255, 255, 255));
             for (int i = 0; i < 3; ++i) {
-                const int rise = static_cast<int>(std::lround(400 * std::tan(i * 5.0 * CV_PI / 180.0)));
-                cv::line(page, {100, 100 + i * 200}, {500, 100 + i * 200 + rise},
-                         {0, 0, 0}, 3);
+                const int rise =
+                    static_cast<int>(std::lround(400 * std::tan(i * 5.0 * CV_PI / 180.0)));
+                cv::line(page, {100, 100 + i * 200}, {500, 100 + i * 200 + rise}, {0, 0, 0}, 3);
             }
             cv::line(page, {900, 50}, {900, 950}, {0, 0, 0}, 3);
             if (vertical) {
@@ -68,20 +70,21 @@ int main() {
         }
         // Real scans produce changing-width scanline runs that extend past
         // LSD fragments at table crossings. They must not become zero votes.
-        for (bool vertical : {false, true}) for (int width : {1, 5, 11}) {
-            for (double angle : {-1.0, -0.15, 0.15, 1.0}) {
-                cv::Mat page(1400, 1200, CV_8UC3, cv::Scalar(255, 255, 255));
-                for (int y = 150; y <= 1250; y += 100)
-                    cv::line(page, {80, y}, {1120, y}, {0, 0, 0}, width);
-                for (int x : {80, 320, 650, 900, 1120})
-                    cv::line(page, {x, 150}, {x, 1250}, {0, 0, 0}, width);
-                if (vertical) cv::transpose(page, page);
-                auto skewed = rotate_image(page, angle);
-                auto found = find_alignment(skewed);
-                require(found && std::abs(found->angle + angle) < 0.1,
-                        "Scanned shallow table rules must retain their source slope");
+        for (bool vertical : {false, true})
+            for (int width : {1, 5, 11}) {
+                for (double angle : {-1.0, -0.15, 0.15, 1.0}) {
+                    cv::Mat page(1400, 1200, CV_8UC3, cv::Scalar(255, 255, 255));
+                    for (int y = 150; y <= 1250; y += 100)
+                        cv::line(page, {80, y}, {1120, y}, {0, 0, 0}, width);
+                    for (int x : {80, 320, 650, 900, 1120})
+                        cv::line(page, {x, 150}, {x, 1250}, {0, 0, 0}, width);
+                    if (vertical) cv::transpose(page, page);
+                    auto skewed = rotate_image(page, angle);
+                    auto found = find_alignment(skewed);
+                    require(found && std::abs(found->angle + angle) < 0.1,
+                            "Scanned shallow table rules must retain their source slope");
+                }
             }
-        }
         for (bool vertical : {false, true}) {
             cv::Mat page(1000, 1000, CV_8UC3, cv::Scalar(255, 255, 255));
             cv::line(page, {100, 150}, {850, 150}, {0, 0, 0}, 5);

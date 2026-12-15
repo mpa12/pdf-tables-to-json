@@ -13,7 +13,7 @@ use Mpa12\PdfTablesToJson\PdfTablesToJson;
 
 runTests([
     'Laravel configured singleton and Facade' => static function (string $root): void {
-        if (!class_exists(Application::class)) {
+        if (! class_exists(Application::class)) {
             throw new SkippedTest('Set PDF_TOOLS_AUTOLOAD to an autoloader containing Laravel to run this optional integration test.');
         }
         [, $input] = fixture($root);
@@ -39,7 +39,7 @@ runTests([
             same($root.'/work', dirname($result->workspaceDirectory()), 'Configured workspace used');
             $workspace = $result->workspaceDirectory();
             $result->cleanup();
-            check(!is_dir($workspace), 'Facade result cleanup');
+            check(! is_dir($workspace), 'Facade result cleanup');
         } finally {
             Facade::clearResolvedInstances();
             Facade::setFacadeApplication($previousFacadeApp);

@@ -7,7 +7,4 @@ cv::Mat highlight_lines(const cv::Mat& image) {
     return result;
 }
 
-
-
-
-}
+} // namespace parsing::red_lines_pdf

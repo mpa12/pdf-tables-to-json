@@ -3,17 +3,17 @@
 
 namespace parsing::process_pdf_debug {
 
-
 void run_stage(const fs::path& executable, const fs::path& input) {
     const std::string command = executable.string();
     const std::string argument = input.string();
     std::cout << "Running: " << executable.filename().string() << " " << argument << std::endl;
-    const int status = io::run_process(command, {argument}, false,
-        "Cannot start process.", "Cannot wait for process.");
+    const int status = io::run_process(command, {argument}, false, "Cannot start process.",
+                                       "Cannot wait for process.");
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-        throw std::runtime_error(executable.filename().string() +
-            (WIFEXITED(status) ? " failed with exit code " + std::to_string(WEXITSTATUS(status)) :
-                               " terminated by signal " + std::to_string(WTERMSIG(status))));
+        throw std::runtime_error(
+            executable.filename().string() +
+            (WIFEXITED(status) ? " failed with exit code " + std::to_string(WEXITSTATUS(status))
+                               : " terminated by signal " + std::to_string(WTERMSIG(status))));
     }
 }
 
@@ -32,10 +32,12 @@ void process_pdf_debug(const fs::path& input, const fs::path& binaries) {
     // Check all outputs before starting, so an old result cannot be reused by mistake.
     for (const auto& output : {contrast, denoised, rotated, tables, text, json}) {
         if (fs::exists(fs::symlink_status(output))) {
-            throw std::runtime_error("Output already exists; move or remove it first: " + output.string());
+            throw std::runtime_error("Output already exists; move or remove it first: " +
+                                     output.string());
         }
     }
-    for (const auto* program : {"contrast_pdf", "denoise_pdf", "rotate_pdf", "detect_tables_pdf", "text_layer_pdf", "tables_to_json"}) {
+    for (const auto* program : {"contrast_pdf", "denoise_pdf", "rotate_pdf", "detect_tables_pdf",
+                                "text_layer_pdf", "tables_to_json"}) {
         if (access((binaries / program).c_str(), X_OK) != 0) {
             throw std::runtime_error("Executable is unavailable: " + (binaries / program).string());
         }
@@ -51,14 +53,19 @@ void process_pdf_debug(const fs::path& input, const fs::path& binaries) {
         std::cout << "No tables found; OCR and JSON stages skipped.\n";
         return;
     }
-    if (!fs::is_regular_file(tables)) throw std::runtime_error("Table detection output is invalid.");
+    if (!fs::is_regular_file(tables))
+        throw std::runtime_error("Table detection output is invalid.");
     run_stage(binaries / "text_layer_pdf", tables);
     if (!fs::is_regular_file(text)) throw std::runtime_error("OCR output is missing.");
     run_stage(binaries / "tables_to_json", text);
     if (!fs::is_regular_file(json)) throw std::runtime_error("JSON output is missing.");
-    std::cout << "Saved outputs:\n" << contrast.string() << '\n'
-              << denoised.string() << '\n' << rotated.string() << '\n' << tables.string() << '\n'
-              << text.string() << '\n' << json.string() << '\n';
+    std::cout << "Saved outputs:\n"
+              << contrast.string() << '\n'
+              << denoised.string() << '\n'
+              << rotated.string() << '\n'
+              << tables.string() << '\n'
+              << text.string() << '\n'
+              << json.string() << '\n';
 }
 
-}
+} // namespace parsing::process_pdf_debug

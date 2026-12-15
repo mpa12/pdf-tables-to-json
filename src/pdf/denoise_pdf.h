@@ -23,11 +23,11 @@ constexpr int default_threshold = 245;
 void validate_options(int max_area, int threshold);
 cv::Mat remove_noise(const cv::Mat& image, int max_area = default_max_area,
                      int threshold = default_threshold);
-using pdf::Surface;
-using pdf::Context;
-using pdf::check_cairo;
 using pdf::append_page;
+using pdf::check_cairo;
+using pdf::Context;
+using pdf::Surface;
 void process_pdf(const fs::path& input, int max_area = default_max_area,
                  int threshold = default_threshold);
 int parse_integer(const std::string& value);
-}
+} // namespace parsing::denoise_pdf

@@ -3,9 +3,6 @@
 
 namespace parsing::red_lines_pdf {
 
-
-
-
 void process_pdf(const fs::path& input) {
     if (input.is_absolute() || !fs::is_regular_file(input)) {
         throw std::runtime_error("Pass a relative path to an existing PDF file.");
@@ -20,9 +17,11 @@ void process_pdf(const fs::path& input) {
     const fs::path output = fs::path("output/red_lines") / input.filename();
     fs::create_directories(output.parent_path());
     if (fs::exists(output)) {
-        throw std::runtime_error("Output already exists; move or remove it first: " + output.string());
+        throw std::runtime_error("Output already exists; move or remove it first: " +
+                                 output.string());
     }
-    io::Temporary temporary_owner(output.string() + ".tmp.XXXXXX", false, "Cannot create temporary output PDF.");
+    io::Temporary temporary_owner(output.string() + ".tmp.XXXXXX", false,
+                                  "Cannot create temporary output PDF.");
     const fs::path& temporary = temporary_owner.path();
     try {
         Surface pdf(cairo_pdf_surface_create(temporary.c_str(), 1, 1), cairo_surface_destroy);
@@ -42,11 +41,11 @@ void process_pdf(const fs::path& input) {
             if (!rendered.is_valid() || rendered.format() != poppler::image::format_bgr24) {
                 throw std::runtime_error("Cannot render page " + std::to_string(index + 1));
             }
-            cv::Mat image(rendered.height(), rendered.width(), CV_8UC3,
-                          rendered.data(), rendered.bytes_per_row());
+            cv::Mat image(rendered.height(), rendered.width(), CV_8UC3, rendered.data(),
+                          rendered.bytes_per_row());
             const cv::Mat highlighted = highlight_lines(image);
-            append_page(pdf.get(), context.get(), highlighted,
-                        image.cols * 72.0 / dpi, image.rows * 72.0 / dpi);
+            append_page(pdf.get(), context.get(), highlighted, image.cols * 72.0 / dpi,
+                        image.rows * 72.0 / dpi);
             std::cout << "Page " << index + 1 << '/' << document->pages()
                       << ": lines highlighted in red\n";
         }
@@ -63,4 +62,4 @@ void process_pdf(const fs::path& input) {
     std::cout << "Saved: " << output.string() << '\n';
 }
 
-}
+} // namespace parsing::red_lines_pdf

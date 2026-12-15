@@ -34,10 +34,14 @@ int main() {
                 "Clean enclosed specks without changing outlines or dots in large table cells");
         cv::Mat blank(10, 10, CV_8UC3, cv::Scalar(255, 255, 255));
         require(cv::norm(remove_noise(blank), blank, cv::NORM_INF) == 0, "Blank page changed");
-        for (const auto& options : std::vector<std::pair<int, int>>{{0, 245}, {1001, 245}, {4, 0}, {4, 256}}) {
+        for (const auto& options :
+             std::vector<std::pair<int, int>>{{0, 245}, {1001, 245}, {4, 0}, {4, 256}}) {
             bool refused = false;
-            try { remove_noise(image, options.first, options.second); }
-            catch (const std::exception&) { refused = true; }
+            try {
+                remove_noise(image, options.first, options.second);
+            } catch (const std::exception&) {
+                refused = true;
+            }
             require(refused, "Invalid options must be rejected");
         }
         std::cout << "All tests passed\n";
