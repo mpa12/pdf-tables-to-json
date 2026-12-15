@@ -188,8 +188,8 @@ void restore_rule_junctions(cv::Mat& mask, const cv::Mat& image,
 // Closed holes in the explicitly rasterized line geometry are actual cells, including
 // rectangular spans. The enclosing contour groups connected ruled tables.
 // Never fall back to whitespace-derived rows when rules are missing/broken.
-std::vector<Table> extract_tables(const std::vector<Word>& words, const cv::Mat& image,
-                                  double dpi, ExtractionStats* stats) {
+std::vector<Table> extract_tables(const std::vector<Word>& words, const cv::Mat& image, double dpi,
+                                  ExtractionStats* stats) {
     const auto detected = line_detection::detect(image, {0.02, true});
     cv::Mat mask = line_detection::rasterize(detected, image.size());
     restore_rule_junctions(mask, image, detected, 72.0 / dpi);

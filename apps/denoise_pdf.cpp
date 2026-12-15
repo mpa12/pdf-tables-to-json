@@ -13,14 +13,12 @@ int main(int argc, char** argv) {
         return 2;
     }
     try {
-        const int max_area =
-            argc >= 3 ? parsing::cli::parse_unsigned_decimal<int>(
-                            argv[2], "Options must be positive integers.")
-                      : default_max_area;
-        const int threshold =
-            argc >= 4 ? parsing::cli::parse_unsigned_decimal<int>(
-                            argv[3], "Options must be positive integers.")
-                      : default_threshold;
+        const int max_area = argc >= 3 ? parsing::cli::parse_unsigned_decimal<int>(
+                                             argv[2], "Options must be positive integers.")
+                                       : default_max_area;
+        const int threshold = argc >= 4 ? parsing::cli::parse_unsigned_decimal<int>(
+                                              argv[3], "Options must be positive integers.")
+                                        : default_threshold;
         process_pdf(argv[1], max_area, threshold);
         return 0;
     } catch (const std::exception& error) {
