@@ -1,6 +1,6 @@
 build/
 build-bindings/
-bindings/php/vendor/
+bindings/
 documents/
 docs/
 output/

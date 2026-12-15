@@ -1,6 +1,6 @@
 # CLI protocol v1
 
-[Start here](0_start_here.md) · [Build and CLI usage](1_build_and_usage.md) · [PHP binding](../bindings/php/README.md)
+[Start here](0_start_here.md) · [Build and CLI usage](1_build_and_usage.md) · [PHP binding](https://github.com/mpa12/pdf-tables-to-json-php)
 
 Use this interface for programmatic integration instead of parsing progress logs. The adapter is implemented in [`src/io/cli_protocol.cpp`](../src/io/cli_protocol.cpp); all application entry points dispatch to it before positional argument parsing.
 

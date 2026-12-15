@@ -18,7 +18,7 @@ This library extracts ruled tables from PDFs using image preprocessing, geometri
 | 10 | [Contributing](10_contributing.md) | Set up development, run checks, and prepare pull requests |
 | 11 | [Debian packaging](11_packaging.md) | Build, install, and distribute native Debian packages |
 
-For PHP and Laravel integration, see the [PHP binding](../bindings/php/README.md).
+For PHP and Laravel integration, see the [PHP binding](https://github.com/mpa12/pdf-tables-to-json-php).
 
 For development setup, tests, formatting, and pull requests, see the [contributor guide](10_contributing.md).
 

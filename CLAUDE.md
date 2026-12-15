@@ -46,28 +46,22 @@ Tests use GoogleTest and GoogleMock, linked only when `BUILD_TESTING` is enabled
 The two real-PDF regression tests use `GTEST_SKIP()` unless configured with `-DTABLES_REGRESSION_PDF=/absolute/path/original.pdf` and/or `-DTABLES_REGRESSION_V2_PDF=/absolute/path/v2.pdf`. These require specific text-layer documents, not arbitrary PDFs; see `tests/regression/README.md`. `documents/` and `output/` are ignored local data.
 
 ```bash
-# PHP 8.3+ package dependencies, contract tests, and formatting checks.
-composer --working-dir=bindings/php install
-composer --working-dir=bindings/php test
-composer --working-dir=bindings/php lint
-
 # C++ formatting check: requires clang-format 14, no configured build needed.
 cmake -P cmake/Format.cmake
 
 # Apply formatting explicitly.
-composer --working-dir=bindings/php format
 cmake -DFIX=ON -P cmake/Format.cmake
 ```
 
-PHP tests use PHPUnit 12.5 and fake native executables; they do not prove native OCR behavior. Filter cases with `composer --working-dir=bindings/php test -- --filter testName`. Suites and bootstrap are configured in `bindings/php/phpunit.xml.dist`. `composer --working-dir=bindings/php test:laravel` additionally requires Laravel dependencies; CI installs `laravel/framework:^12.0` before running it. PHP formatting uses Pint's Laravel preset. C++ formatting is defined by `.clang-format`; configured builds also expose `lint-cpp` and `format-cpp` targets.
+C++ formatting is defined by `.clang-format`; configured builds also expose `lint-cpp` and `format-cpp` targets.
 
 ### CI and packaging
 
-CI uses the Docker build stage for native tests and separately checks C++ formatting and PHP tests/formatting/Laravel integration. Debian packaging uses `(cd build && cpack -G DEB)` after a native build, requires `dpkg-dev`, and writes to `build/packages/`; see `docs/11_packaging.md` for the Ubuntu 24.04 amd64 target.
+CI uses the Docker build stage for native tests and separately checks C++ formatting. Debian packaging uses `(cd build && cpack -G DEB)` after a native build, requires `dpkg-dev`, and writes to `build/packages/`; see `docs/11_packaging.md` for the Ubuntu 24.04 amd64 target.
 
 ## Architecture
 
-This is a native PDF table extraction library with nine thin CLI adapters and a subprocess-based PHP binding. `CMakeLists.txt` creates a `<tool>_core` library and an executable for each tool; shared libraries provide line detection, raster writing, IO, and the CLI protocol. Keep algorithms in `src/`, not `apps/`, which handles arguments, protocol dispatch, and exit/error behavior.
+This is a native PDF table extraction library with nine thin CLI adapters. The PHP client is maintained in a [separate repository](https://github.com/mpa12/pdf-tables-to-json-php). `CMakeLists.txt` creates a `<tool>_core` library and an executable for each tool; shared libraries provide line detection, raster writing, IO, and the CLI protocol. Keep algorithms in `src/`, not `apps/`, which handles arguments, protocol dispatch, and exit/error behavior.
 
 - **Fast path — `src/pipeline/process_pdf.cpp`:** render each page once at 300 DPI → threshold → convert grayscale back to BGR → denoise → deskew → select table pages → OCR → reconstruct cells/export JSON. It calls core functions directly, keeps intermediate images in memory, and does not create a searchable PDF or launch stage executables.
 - **Debug path — `src/pipeline/process_pdf_debug.cpp`:** invokes six sibling executables for contrast, denoise, rotation, table detection, text layering, and export. It preserves intermediate PDFs, preflights output conflicts, and stops before OCR/export when no pages are selected. Re-rendering and PDF text-layer extraction mean its results need not exactly match the fast path. Previously published stages remain after later failures.
@@ -82,14 +76,12 @@ This is a native PDF table extraction library with nine thin CLI adapters and a 
 - Export reconstructs enclosed rectangular ruled cells, assigns each word to its greatest-overlap cell, and omits outside text. Tables may be ragged: there is no rectangular padding or rowspan/colspan metadata. Standalone `tables_to_json` reads existing PDF text; it does not perform OCR.
 - Legacy positional CLIs require relative input paths; outputs are relative to the process working directory. File publication is no-overwrite, using hard links, including protection against existing symlink entries. Debug helpers are resolved beside the executable, not through PATH. The fast path does not use or check `output/`.
 
-## JSON protocol and PHP binding
+## JSON protocol
 
 Every executable supports the version-1 JSON adapter in `src/io/cli_protocol.cpp`. It validates operation-specific options, claims a single-use workspace with `.cli-protocol`, stages the absolute input as `input/document.pdf`, and runs the same executable in positional mode with that workspace as cwd. stdout must remain a single response envelope: legacy chatter goes to stderr and fast JSON is captured as `result.json`.
 
 `hasTables` is operation-dependent: detector/debug use retained-page artifact existence, whereas fast/export use nonempty exported data. No-table detection can succeed without an output artifact.
 
-`bindings/php/` is a Symfony Process client, not FFI and not a Docker launcher. PHP and native binaries must share a filesystem. Composer does not install native binaries, system libraries, or OCR models. Each call owns a private workspace with strict response/artifact containment checks. Successful calls return an `OperationResult`; callers explicitly invoke `cleanup()` to remove workspace artifacts. Caller-supplied output survives cleanup; failures clean the workspace. Laravel only configures/binds this same client.
+Adding options or operations requires coordinated changes to positional parsing/core validation, protocol option allowlists and argument mapping, artifact/response mapping, and affected clients in their separate repositories. Do not change only the CLI adapter.
 
-Adding options or operations requires coordinated changes to positional parsing/core validation, protocol option allowlists and argument mapping, artifact/response mapping, and PHP public methods/validation. Do not change only the CLI adapter.
-
-For details, start with `docs/0_start_here.md` and `docs/2_architecture.md`; protocol contracts are in `docs/3_cli_json_protocol.md`, OCR in `docs/8_ocr_and_text_layers.md`, cell reconstruction in `docs/9_table_export.md`, and PHP setup/API in `bindings/php/README.md`.
+For details, start with `docs/0_start_here.md` and `docs/2_architecture.md`; protocol contracts are in `docs/3_cli_json_protocol.md`, OCR in `docs/8_ocr_and_text_layers.md`, cell reconstruction in `docs/9_table_export.md`.

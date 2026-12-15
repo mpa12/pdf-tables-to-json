@@ -41,7 +41,7 @@ sudo apt install ./pdf-tables-to-json_0.1.0_amd64.deb
 process_pdf documents/1.pdf
 ```
 
-`apt` resolves system libraries, fonts, and Russian/English OCR models. Distribution models may differ from the pinned Docker models. Install the PHP wrapper separately and configure its binary directory as `/usr/bin`.
+`apt` resolves system libraries, fonts, and Russian/English OCR models. Distribution models may differ from the pinned Docker models.
 
 See [building and distributing packages](11_packaging.md) for CPack commands, CI artifacts, and GitHub Releases.
 
@@ -139,23 +139,21 @@ This high-level function returns `ProcessingResult`, with one `PageResult` per s
 
 ## Code style checks
 
-PHP uses Laravel Pint's Laravel preset; C++ uses clang-format **14**, configured in `.clang-format`. These check formatting, not semantic bugs or type safety. Install clang-format 14 using your system package manager and PHP development dependencies with `composer --working-dir=bindings/php install`.
+C++ uses clang-format **14**, configured in `.clang-format`. This checks formatting, not semantic bugs or type safety. Install clang-format 14 using your system package manager.
 
 Run checks from the repository root:
 
 ```sh
-composer --working-dir=bindings/php lint
 cmake -P cmake/Format.cmake
 ```
 
 Apply formatting explicitly:
 
 ```sh
-composer --working-dir=bindings/php format
 cmake -DFIX=ON -P cmake/Format.cmake
 ```
 
-Pint checks PHP sources, configuration, and tests, excluding `vendor` by default. The C++ script checks `.cpp` and `.h` files in `apps`, `src`, and `tests`, never build directories. It needs no configured build or PDF dependencies. If the executable is not on PATH, pass `-DCLANG_FORMAT=/path/to/clang-format-14` before `-P`.
+The C++ script checks `.cpp` and `.h` files in `apps`, `src`, and `tests`, never build directories. It needs no configured build or PDF dependencies. If the executable is not on PATH, pass `-DCLANG_FORMAT=/path/to/clang-format-14` before `-P`.
 
 Configured builds also expose `lint-cpp` and `format-cpp` targets, for example `cmake --build build --target lint-cpp`.
 
@@ -172,5 +170,3 @@ ctest --test-dir build -L e2e --output-on-failure
 ```
 
 `unit`/`fast` cover image algorithms; `integration` covers file I/O and PDF processing; `e2e` covers pipelines and the protocol. `pdf`, `tables`, and `ocr` are additional topical labels; labels overlap. See the [test suite guide](../tests/README.md) for the current layout. Optional real-document regressions are registered but skip with return code 77 when their configured inputs are absent. They expect dedicated regression inputs, not arbitrary PDFs; they are not required to follow these guides or use the library.
-
-For PHP's independent test-double suite and optional Laravel smoke test, see the [binding documentation](../bindings/php/README.md).

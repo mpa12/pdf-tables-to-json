@@ -32,5 +32,3 @@ docker run --rm pdf-tools:gtest-build /build/bin/test_contrast --gtest_list_test
 Workflow `.github/workflows/ci.yml` запускается при каждом push, в pull request и вручную через Actions. Задача `native` собирает build-stage существующего Dockerfile: компилирует все CLI и тесты в Release, запускает CTest с `--output-on-failure` и проверяет установку бинарников. Зависимости и OCR-модели совпадают с Docker-сборкой проекта.
 
 Регрессии на внешних PDF отмечаются как `Skipped`: необходимые fixtures пока не включены в репозиторий. Остальные CTest-тесты запускаются без фильтрации.
-
-Независимая задача `php` запускает контрактные тесты bindings на PHP 8.3, затем устанавливает Laravel 12 в окружение CI и запускает Laravel smoke test. Изменения Composer-зависимостей из CI не сохраняются в репозиторий.

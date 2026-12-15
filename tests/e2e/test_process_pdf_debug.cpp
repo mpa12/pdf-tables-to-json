@@ -16,7 +16,6 @@ std::string read_bytes(const fs::path& path) {
     return std::string(std::istreambuf_iterator<char>(input), {});
 }
 
-
 TEST(ProcessPdfDebug, PublishesStagesPreflightsConflictsAndRegeneratesTable) {
     test_support::WorkingDirectory directory;
     const fs::path input = "scan with spaces;test.pdf";

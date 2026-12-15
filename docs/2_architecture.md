@@ -73,7 +73,7 @@ File tools write temporary files beside their destination and publish using a ha
 
 Core file APIs throw exceptions. CLI adapters translate them into exit statuses. The fast CLI temporarily suppresses stderr; embedding applications calling the core directly do not get that wrapper behavior.
 
-The [JSON adapter](3_cli_json_protocol.md) wraps a legacy invocation in a child process with an invocation-specific working directory. It copies input, captures array output when needed, and reports absolute artifact paths. The caller owns workspace cleanup and process limits. The [PHP binding](../bindings/php/README.md) adds workspace management, response validation, and timeout handling; it does not install or embed the C++ runtime.
+The [JSON adapter](3_cli_json_protocol.md) wraps a legacy invocation in a child process with an invocation-specific working directory. It copies input, captures array output when needed, and reports absolute artifact paths. The caller owns workspace cleanup and process limits. The [PHP binding](https://github.com/mpa12/pdf-tables-to-json-php) adds workspace management, response validation, and timeout handling; it does not install or embed the C++ runtime.
 
 Treat processing as native document parsing, not a sandbox. Use private workspaces and appropriate process/container limits for untrusted input. Relative input validation alone does not restrict filesystem access to a sandbox. Password-requiring PDFs have no supported password option.
 

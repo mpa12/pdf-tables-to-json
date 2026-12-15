@@ -1,8 +1,8 @@
 # Debian package
 
 The native package is named `pdf-tables-to-json`. It installs the native CLI tools
-in `/usr/bin` and the README in `/usr/share/doc/pdf-tables-to-json`. PHP bindings
-are not included.
+in `/usr/bin` and the README in `/usr/share/doc/pdf-tables-to-json`. The separate
+[PHP binding](https://github.com/mpa12/pdf-tables-to-json-php) is not included.
 
 ## Supported build environment
 
@@ -51,8 +51,7 @@ process_pdf documents/input.pdf
 ```
 
 The command example assumes `documents/input.pdf` exists relative to the
-current directory. For the PHP bindings, set the binary directory to `/usr/bin`
-and create a writable, non-public workspace directory separately.
+current directory.
 
 Install a newer package using the same `apt install ./...deb` command to update.
 Remove the installed tools with `sudo apt remove pdf-tables-to-json`.

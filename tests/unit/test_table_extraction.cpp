@@ -54,14 +54,15 @@ TEST(TableExtraction, PreservesMultilineUnicodeAndEmptyRows) {
     const std::vector<Word> words = {{150, 42, 170, 52, "10"},   {20, 12, 50, 22, "Товар"},
                                      {150, 12, 180, 22, "Цена"}, {20, 42, 60, 52, "Red"},
                                      {65, 42, 100, 52, "apple"}, {20, 54, 60, 64, "second"}};
-    EXPECT_EQ(extract_tables(words, image, 72), (std::vector<Table>{{{"Товар", "Цена"}, {"Red apple\nsecond", "10"}, {"", ""}}}))
+    EXPECT_EQ(extract_tables(words, image, 72),
+              (std::vector<Table>{{{"Товар", "Цена"}, {"Red apple\nsecond", "10"}, {"", ""}}}))
         << "Rules preserve multiline text, empty rows and Unicode";
 }
 
 TEST(TableExtraction, KeepsCloselySpacedRowsSeparate) {
     auto image = grid({10, 140, 280}, {10, 24, 38});
-    EXPECT_EQ(extract_tables({{20, 12, 60, 22, "First"}, {20, 26, 60, 36, "Second"}}, image,
-                                72), (std::vector<Table>{{{"First", ""}, {"Second", ""}}}))
+    EXPECT_EQ(extract_tables({{20, 12, 60, 22, "First"}, {20, 26, 60, 36, "Second"}}, image, 72),
+              (std::vector<Table>{{{"First", ""}, {"Second", ""}}}))
         << "Closely spaced rows stay separate across a rule";
 }
 
@@ -70,14 +71,16 @@ TEST(TableExtraction, PreservesHorizontalSpans) {
     // Remove only the divider, preserving the enclosing horizontal rules.
     // Thick rounded white strokes would also cut holes in those rules.
     cv::line(image, {140, 11}, {140, 49}, {255, 255, 255}, 1);
-    EXPECT_EQ(extract_tables({{160, 20, 200, 30, "Span"}}, image, 72), (std::vector<Table>{{{"Span"}, {"", ""}}}))
+    EXPECT_EQ(extract_tables({{160, 20, 200, 30, "Span"}}, image, 72),
+              (std::vector<Table>{{{"Span"}, {"", ""}}}))
         << "Horizontal span creates only one actual cell";
 }
 
 TEST(TableExtraction, PreservesVerticalSpans) {
     auto image = grid({10, 140, 280}, {10, 50, 90});
     cv::line(image, {11, 50}, {139, 50}, {255, 255, 255}, 1);
-    EXPECT_EQ(extract_tables({{20, 60, 60, 70, "Span"}}, image, 72), (std::vector<Table>{{{"Span", ""}, {""}}}))
+    EXPECT_EQ(extract_tables({{20, 60, 60, 70, "Span"}}, image, 72),
+              (std::vector<Table>{{{"Span", ""}, {""}}}))
         << "Vertical span has no fabricated covered cell";
 }
 
@@ -129,8 +132,8 @@ TEST(TableExtraction, RepairsNarrowSpursButNotBroadIndentations) {
         << "Narrow border spur preserves 660 after 1420 and a real empty cell";
     cv::Mat transposed;
     cv::transpose(spurred, transposed);
-    EXPECT_EQ(extract_tables({{50, 30, 57, 45, "1420"}, {50, 100, 57, 112, "660"}},
-                                transposed), (std::vector<Table>{{{"1420"}, {"660"}, {""}}}))
+    EXPECT_EQ(extract_tables({{50, 30, 57, 45, "1420"}, {50, 100, 57, 112, "660"}}, transposed),
+              (std::vector<Table>{{{"1420"}, {"660"}, {""}}}))
         << "Horizontal narrow border spur preserves actual rows too";
     cv::rectangle(spurred, {307, 200}, {323, 240}, {0, 0, 0}, cv::FILLED);
     EXPECT_EQ(extract_tables(spur_words, spurred), (std::vector<Table>{{{"1420", ""}}}))
@@ -161,14 +164,13 @@ TEST(TableExtraction, RepairsThinScratchesButPreservesGenuineDividers) {
         int bottom;
         int thickness;
     };
-    for (const auto& divider : {
-             DividerCase{"thin row-local divider without dangling ends", 200, 300, 1},
-             DividerCase{"thin continuous column divider", 100, 400, 1},
-             DividerCase{"rule-width divider with dangling ends", 175, 330, 5}}) {
+    for (const auto& divider :
+         {DividerCase{"thin row-local divider without dangling ends", 200, 300, 1},
+          DividerCase{"thin continuous column divider", 100, 400, 1},
+          DividerCase{"rule-width divider with dangling ends", 175, 330, 5}}) {
         SCOPED_TRACE(divider.description);
         auto divided = clean.clone();
-        cv::line(divided, {310, divider.top}, {310, divider.bottom}, {0, 0, 0},
-                 divider.thickness);
+        cv::line(divided, {310, divider.top}, {310, divider.bottom}, {0, 0, 0}, divider.thickness);
         const auto tables = extract_tables({}, divided);
         ASSERT_FALSE(tables.empty());
         ASSERT_GE(tables.front().size(), 2u);

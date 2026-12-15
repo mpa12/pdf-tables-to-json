@@ -72,9 +72,9 @@ TEST_F(TextLayerMerge, PreservesAllDenseLayersAndCoordinates) {
 
 TEST_F(TextLayerMerge, RejectsEmptyMerge) {
     // Zero regions are rejected before the input is opened; no PDF fixture is needed.
-    EXPECT_THAT([&] { merge_regions("missing-regions.pdf", 0, directory, "empty"); },
-                testing::ThrowsMessage<std::runtime_error>(
-                    testing::StrEq("No region pages to merge.")));
+    EXPECT_THAT(
+        [&] { merge_regions("missing-regions.pdf", 0, directory, "empty"); },
+        testing::ThrowsMessage<std::runtime_error>(testing::StrEq("No region pages to merge.")));
     EXPECT_TRUE(fs::is_empty(directory));
 }
 

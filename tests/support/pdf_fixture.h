@@ -12,7 +12,7 @@ inline void create_pdf_fixture(const std::filesystem::path& path, bool table) {
         cairo_pdf_surface_create(path.c_str(), table ? 600 : 144, table ? 400 : 144),
         cairo_surface_destroy);
     const std::unique_ptr<cairo_t, decltype(&cairo_destroy)> context(cairo_create(surface.get()),
-                                                                  cairo_destroy);
+                                                                     cairo_destroy);
     cairo_set_source_rgb(context.get(), 1, 1, 1);
     cairo_paint(context.get());
     if (table) {

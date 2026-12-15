@@ -42,30 +42,16 @@ Tests use GoogleTest and GoogleMock and link core libraries, not implementation 
 
 Prefer synthetic images and PDFs so ordinary tests need no files from `documents/`. Use standard assertions and matchers, with RAII cleanup for temporary resources. For a bug fix, add a regression case that demonstrates the failure. See [test conventions](../tests/README.md) and [external regression fixtures](../tests/regression/README.md).
 
-### PHP
-
-With PHP 8.3+ and Composer installed:
-
-```bash
-composer --working-dir=bindings/php install
-composer --working-dir=bindings/php test
-composer --working-dir=bindings/php lint
-```
-
-The contract tests use fake executables: they validate the binding, not native OCR. Laravel changes also need `composer --working-dir=bindings/php test:laravel` with Laravel dependencies installed; CI uses Laravel 12. See the [PHP testing guide](../bindings/php/README.md#testing-without-pdf-dependencies).
-
 ## Formatting
 
-C++ uses clang-format **14**; PHP uses Laravel Pint's Laravel preset. For the C++ formatting script, install CMake and clang-format 14 on the host; native PDF dependencies and a configured build are not needed.
+C++ uses clang-format **14**. For the C++ formatting script, install CMake and clang-format 14 on the host; native PDF dependencies and a configured build are not needed.
 
 ```bash
 # Check formatting.
 cmake -P cmake/Format.cmake
-composer --working-dir=bindings/php lint
 
 # Apply formatting.
 cmake -DFIX=ON -P cmake/Format.cmake
-composer --working-dir=bindings/php format
 ```
 
 Keep formatting-only changes separate from unrelated behavior changes. See [formatter options](1_build_and_usage.md#code-style-checks).
@@ -81,7 +67,7 @@ Preserve these public contracts:
 - OCR words and images must use the same transformed coordinate frame and DPI. OCR engines are worker-local, never shared concurrently.
 - Fast and debug pipelines share algorithms but need not produce identical OCR text.
 
-When adding an operation or option, update core validation, positional parsing, protocol allowlists and argument mapping, response/artifact handling, PHP methods and validation, tests, and documentation together. Read the [architecture](2_architecture.md) and [protocol contract](3_cli_json_protocol.md) before changing these boundaries.
+When adding an operation or option, update core validation, positional parsing, protocol allowlists and argument mapping, response/artifact handling, tests, and documentation together. Coordinate corresponding client changes with the separate [PHP binding repository](https://github.com/mpa12/pdf-tables-to-json-php). Read the [architecture](2_architecture.md) and [protocol contract](3_cli_json_protocol.md) before changing these boundaries.
 
 ## Pull requests
 
@@ -92,6 +78,6 @@ Keep each pull request focused. Include:
 - Documentation updates for changed installation steps, options, or output contracts.
 - For OCR or table-detection changes, a reproducible synthetic case or a shareable document with expected and actual results. Do not upload confidential documents.
 
-Before submitting, run the native Docker build for C++ changes, PHP tests for binding changes, and the relevant formatting checks. Changes crossing the protocol boundary need both suites. CI checks native tests, C++ formatting, PHP tests/formatting, and Laravel integration; external PDF regressions may remain skipped without their fixtures.
+Before submitting, run the native Docker build for C++ changes and the formatting check. Changes crossing the protocol boundary also need verification in the affected client repository. CI checks native tests and C++ formatting; external PDF regressions may remain skipped without their fixtures.
 
 For packaging changes, see the separate [Debian packaging guide](11_packaging.md).

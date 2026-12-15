@@ -7,9 +7,8 @@
 /documents/
 /output/
 
-# PHP bindings dependencies
-/bindings/php/vendor/
-/bindings/php/.phpunit.cache/
+# Local bindings
+/bindings/
 
 # Local IDE and CMake settings
 /.idea/
