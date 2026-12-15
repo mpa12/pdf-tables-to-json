@@ -3,6 +3,10 @@
 /build-*/
 /cmake-build-*/
 
+# Local documents and output
+/documents/
+/output/
+
 # PHP bindings dependencies
 /bindings/php/vendor/
 
