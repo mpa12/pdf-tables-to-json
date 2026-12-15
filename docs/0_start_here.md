@@ -15,7 +15,6 @@ This library extracts ruled tables from PDFs using image preprocessing, geometri
 | 7 | [Table-page detection](7_table_page_detection.md) | Select pages containing ruled regions |
 | 8 | [OCR and text layers](8_ocr_and_text_layers.md) | Recognize text or create a searchable PDF |
 | 9 | [Table export](9_table_export.md) | Reconstruct cells and understand the output schema |
-| 10 | [Code extraction](10_code_extraction.md) | Apply the optional domain-specific code selector |
 
 For PHP and Laravel integration, see the [PHP binding](../bindings/php/README.md).
 

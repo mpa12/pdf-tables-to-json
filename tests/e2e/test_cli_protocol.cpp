@@ -28,8 +28,6 @@ int main(int argc, char** argv) {
         cairo_show_page(context);
         cairo_destroy(context);
         cairo_surface_destroy(surface);
-        const auto json = root / "tables.json";
-        std::ofstream(json) << "[]";
         int sequence = 0;
         auto request = [&](const fs::path& input) {
             auto workspace = root / ("workspace-" + std::to_string(++sequence));
@@ -77,11 +75,11 @@ int main(int argc, char** argv) {
         };
         for (const std::string op : {"contrast_pdf", "denoise_pdf", "rotate_pdf", "red_lines_pdf",
                                      "detect_tables_pdf", "text_layer_pdf", "tables_to_json",
-                                     "extract_codes", "process_pdf", "process_pdf_debug"}) {
-            auto req = request(op == "extract_codes" ? json : pdf);
+                                     "process_pdf", "process_pdf_debug"}) {
+            auto req = request(pdf);
             if (op == "text_layer_pdf") req["options"]["languages"] = "eng";
             const auto response = invoke(op, req, "");
-            if (op == "process_pdf" || op == "tables_to_json" || op == "extract_codes")
+            if (op == "process_pdf" || op == "tables_to_json")
                 check(response["data"] == Json::array(), "expected decoded array");
             if (op == "detect_tables_pdf")
                 check(response["hasTables"] == false && response["artifacts"].empty(),
@@ -129,22 +127,22 @@ int main(int argc, char** argv) {
         check(debug["hasTables"] == true && debug["artifacts"].size() == 6 &&
                   debug["data"] == expected,
               "debug full stage contract failed");
-        auto req = request(json);
+        auto req = request(pdf);
         req["output"] = (root / "published.json").string();
-        const auto published = invoke("extract_codes", req, "");
+        const auto published = invoke("tables_to_json", req, "");
         check(published["artifacts"]["output"] == req["output"], "output path not published");
-        req = request(json);
+        req = request(pdf);
         req["output"] = (root / "published.json").string();
-        invoke("extract_codes", req, "output_exists");
+        invoke("tables_to_json", req, "output_exists");
         std::ofstream(root / "bad.pdf") << "not a PDF";
         req = request(root / "bad.pdf");
         invoke("contrast_pdf", req, "processing_error");
-        req = request(json);
+        req = request(pdf);
         req["input"] = "relative.json";
-        invoke("extract_codes", req, "invalid_request");
-        req = request(json);
+        invoke("tables_to_json", req, "invalid_request");
+        req = request(pdf);
         req["options"] = Json::array();
-        invoke("extract_codes", req, "invalid_request");
+        invoke("tables_to_json", req, "invalid_request");
         std::cout << "Protocol tests passed\n";
         return 0;
     } catch (const std::exception& error) {

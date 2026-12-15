@@ -49,7 +49,7 @@ int main() {
                     "Stage output must be a readable one-page PDF");
         }
         for (const auto* folder : {"contrast_docs", "denoise_docs", "rotated_docs",
-                                   "detect_tables_docs", "text_layer_docs", "json_docs", "codes"}) {
+                                   "detect_tables_docs", "text_layer_docs", "json_docs"}) {
             require(!fs::exists(folder),
                     "Output directories must not be created in the working directory root");
         }
@@ -59,11 +59,6 @@ int main() {
         require(nlohmann::json::parse(read_bytes(fs::path("output/json_docs") / json_name)) ==
                     expected,
                 "Pipeline must extract the fixture table");
-        require(!fs::exists("output/codes"), "Codes output created");
-        fs::create_directories("output/codes");
-        fs::copy_file(fs::path("output/json_docs") / json_name,
-                      fs::path("output/codes") / json_name);
-        const auto codes_bytes = read_bytes(fs::path("output/codes") / json_name);
         for (const auto* folder :
              {"output/contrast_docs", "output/denoise_docs", "output/rotated_docs",
               "output/detect_tables_docs", "output/text_layer_docs"})
@@ -80,9 +75,7 @@ int main() {
         process_pdf_debug(input, fs::canonical("/proc/self/exe").parent_path());
         require(nlohmann::json::parse(read_bytes(fs::path("output/json_docs") / json_name)) ==
                     expected,
-                "Existing codes blocked processing");
-        require(read_bytes(fs::path("output/codes") / json_name) == codes_bytes,
-                "Existing codes were modified");
+                "Pipeline must regenerate the fixture table");
         refused = false;
         try {
             run_stage("/bin/false", input);
@@ -105,8 +98,7 @@ int main() {
                 "Blank pipeline stopped too early");
         require(!fs::exists(fs::path("output/detect_tables_docs") / blank) &&
                     !fs::exists(fs::path("output/text_layer_docs") / blank) &&
-                    !fs::exists("output/json_docs/blank.json") &&
-                    !fs::exists("output/codes/blank.json"),
+                    !fs::exists("output/json_docs/blank.json"),
                 "No-tables pipeline must skip downstream stages");
         std::cout << "All pipeline tests passed\n";
         return 0;

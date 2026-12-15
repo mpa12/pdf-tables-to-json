@@ -6,13 +6,12 @@
 
 | Location / CMake target | Responsibility |
 |---|---|
-| `apps/` / ten executables | Protocol dispatch, positional arguments, exit codes, exception reporting |
+| `apps/` / nine executables | Protocol dispatch, positional arguments, exit codes, exception reporting |
 | `src/pipeline/` / `process_pdf_core`, `process_pdf_debug_core` | In-memory orchestration and diagnostic subprocess orchestration |
 | `src/image/` / transform cores and `line_detection` | Pixel transforms and shared line geometry |
 | `src/pdf/` / transform cores and `raster_writer` | Poppler rendering, Cairo raster-PDF output |
 | `src/ocr/` / `text_layer_pdf_core` | Region OCR, word coordinates, invisible PDF text assembly |
 | `src/tables/` / `detect_tables_pdf_core`, `tables_to_json_core` | Page selection and ruled-cell reconstruction |
-| `src/codes/` / `extract_codes_core` | Fixed domain-code selection from table JSON |
 | `src/io/` / `parsing_io`, `cli_protocol` | Temporary resources, no-overwrite publication, subprocesses, binding protocol |
 
 CLI entry points do not own image algorithms. Tests include headers and link the same core targets as the applications.
@@ -63,7 +62,6 @@ Useful interfaces:
 | [`tables/detect_tables_pdf.h`](../src/tables/detect_tables_pdf.h) | `has_table(image)` → boolean |
 | [`ocr/text_layer_pdf.h`](../src/ocr/text_layer_pdf.h) | `recognize_image(bgr, ocr, image_dpi = 300)` → `vector<Word>` |
 | [`tables/tables_to_json.h`](../src/tables/tables_to_json.h) | `extract_tables(words, image, dpi = 300)` → `vector<Table>`; `extract_page(page)` |
-| [`codes/extract_codes.h`](../src/codes/extract_codes.h) | `extract_codes(tables)` → ordered JSON array |
 
 For `recognize_image`, the caller supplies an initialized OCR engine and must not use it concurrently. The function validates a nonempty two-dimensional BGR image and positive DPI, leaves the input unchanged, clears recognition results, and restores page-segmentation mode. It returns outside text first, then cell words; callers should use coordinates, not vector order, to reconstruct layout.
 

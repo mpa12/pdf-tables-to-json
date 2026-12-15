@@ -55,7 +55,7 @@ if ($operation === 'detect_tables_pdf' && $mode === 'empty') {
         file_put_contents($file, $name);
         $response['artifacts']->$name = $file;
     }
-} elseif (in_array($operation, ['process_pdf', 'tables_to_json', 'extract_codes'], true)) {
+} elseif (in_array($operation, ['process_pdf', 'tables_to_json'], true)) {
     $response['data'] = $mode === 'empty' ? [] : [['operation' => $operation, 'options' => $request['options']]];
     if (isset($request['output'])) {
         file_put_contents($request['output'], json_encode($response['data']));

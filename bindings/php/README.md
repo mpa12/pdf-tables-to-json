@@ -1,6 +1,6 @@
 # pdf-tables-to-json for PHP
 
-A local Composer library for ten native utilities. Requires PHP ≥8.3 and
+A local Composer library for nine native utilities. Requires PHP ≥8.3 and
 `symfony/process: ^7.4 || ^8.0`. When resolving dependencies from this directory,
 `config.platform.php=8.3.0` selects the compatible Symfony 7.4 branch.
 In an application, Composer uses **the application's** `config.platform`, not
@@ -58,9 +58,8 @@ All methods return `Mpa12\PdfTablesToJson\OperationResult`.
 | `detectTablesPdf` | `?string $output = null` |
 | `textLayerPdf` | `?string $output = null, string $languages = 'rus+eng'` |
 | `tablesToJson` | `?string $output = null` |
-| `extractCodes` | `?string $output = null` |
 
-`data()` returns tables/codes, or an empty array when no data is available.
+`data()` returns tables, or an empty array when no data is available.
 `artifacts()` maps names to absolute paths; `outputPath()` returns the
 `artifacts.output` path or `null`. `hasTables()` returns `bool|null`:
 `null` means the operation did not report this field. `toArray()` and
@@ -91,7 +90,7 @@ existing file (`output_exists`). Publication is atomic and never replaces an
 existing path; the filesystem must support hard links. Input and output must differ.
 
 Only `Symfony Process` with an argument array is used, without a shell.
-Only the ten fixed binary names within the configured directory are allowed.
+Only the nine fixed binary names within the configured directory are allowed.
 Input, output, and request paths are converted to absolute paths. The stdout
 response must be a single protocol version 1 JSON document: status, exit code,
 field types, required artifacts, and path boundaries are validated.

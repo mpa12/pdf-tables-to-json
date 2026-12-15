@@ -40,7 +40,7 @@ docker compose down
 
 Supply `input.pdf` in the project directory before running. Compose mounts the project as `/project`, uses the `pdf-tools` image/container/service name, and defaults to UID/GID 1000:1000 when overrides are absent. The container stays idle until a command is run; it exposes no service port. The host shell creates `tables.json` in this example.
 
-The Docker build compiles, runs CTest, and installs all ten executables. It requires package/model download access. The final image contains runtime dependencies and models, not the compiler or tests. Rebuild after source changes; the source mount does not rebuild installed executables.
+The Docker build compiles, runs CTest, and installs all nine executables. It requires package/model download access. The final image contains runtime dependencies and models, not the compiler or tests. Rebuild after source changes; the source mount does not rebuild installed executables.
 
 ## End-to-end extraction
 
@@ -68,7 +68,7 @@ This invokes adjacent executables, without a shell or PATH lookup, in this order
 5. `text_layer_pdf` → `output/text_layer_docs/input.pdf`
 6. `tables_to_json` → `output/json_docs/input.json`
 
-All six destination paths and helper availability are checked before processing. Existing output causes failure; completed stages remain after later failures. No-table detection stops successfully after step 4, without creating the detected PDF or running OCR/export. Code extraction and red-line visualization are not pipeline stages.
+All six destination paths and helper availability are checked before processing. Existing output causes failure; completed stages remain after later failures. No-table detection stops successfully after step 4, without creating the detected PDF or running OCR/export. Red-line visualization is not a pipeline stage.
 
 Use a new workspace for each job. Fast and debug modes share core algorithms but differ in intermediate rasterization, PDF text-layer assembly, and word extraction; identical OCR strings are not guaranteed.
 
@@ -85,7 +85,6 @@ All input paths below are relative to the process working directory. File output
 | `detect_tables_pdf input.pdf` | none | `output/detect_tables_docs` |
 | `text_layer_pdf input.pdf` | languages (`rus+eng`) | `output/text_layer_docs` |
 | `tables_to_json input.pdf` | none | `output/json_docs` |
-| `extract_codes tables.json` | none | `output/codes` |
 | `process_pdf input.pdf` | workers (1–32; 2) | stdout only |
 | `process_pdf_debug input.pdf` | none | stage directories above |
 
@@ -132,6 +131,6 @@ ctest --test-dir build -L integration --output-on-failure
 ctest --test-dir build -L e2e --output-on-failure
 ```
 
-`unit`/`fast` cover image algorithms and code selection; `integration` covers file I/O and PDF processing; `e2e` covers pipelines and the protocol. `pdf`, `tables`, and `ocr` are additional topical labels; labels overlap. See the [test suite guide](../tests/README.md) for the current layout. Optional real-document regressions are registered but skip with return code 77 when their configured inputs are absent. They expect dedicated regression inputs, not arbitrary PDFs; they are not required to follow these guides or use the library.
+`unit`/`fast` cover image algorithms; `integration` covers file I/O and PDF processing; `e2e` covers pipelines and the protocol. `pdf`, `tables`, and `ocr` are additional topical labels; labels overlap. See the [test suite guide](../tests/README.md) for the current layout. Optional real-document regressions are registered but skip with return code 77 when their configured inputs are absent. They expect dedicated regression inputs, not arbitrary PDFs; they are not required to follow these guides or use the library.
 
 For PHP's independent test-double suite and optional Laravel smoke test, see the [binding documentation](../bindings/php/README.md).

@@ -45,7 +45,7 @@ function fixture(string $root, string $mode = 'ok'): array
     mkdir($root.'/bin', 0700);
     mkdir($root.'/work', 0700);
     foreach (['process_pdf', 'process_pdf_debug', 'contrast_pdf', 'denoise_pdf', 'rotate_pdf',
-        'red_lines_pdf', 'detect_tables_pdf', 'text_layer_pdf', 'tables_to_json', 'extract_codes'] as $binary) {
+        'red_lines_pdf', 'detect_tables_pdf', 'text_layer_pdf', 'tables_to_json'] as $binary) {
         check(copy(__DIR__.'/../fixtures/native.php', $root.'/bin/'.$binary), 'Copy fixture');
         check(chmod($root.'/bin/'.$binary, 0700), 'Make fixture executable');
     }

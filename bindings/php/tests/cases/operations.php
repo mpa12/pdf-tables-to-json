@@ -15,7 +15,6 @@ $methods = [
     ['detectTablesPdf', 'detect_tables_pdf', [], [], false],
     ['textLayerPdf', 'text_layer_pdf', [], ['languages' => 'rus+eng'], false],
     ['tablesToJson', 'tables_to_json', [], [], true],
-    ['extractCodes', 'extract_codes', [], [], true],
     ['processPdf', 'process_pdf', [7], ['workers' => 7], true],
     ['contrastPdf', 'contrast_pdf', [null, 93], ['threshold' => 93], false],
     ['denoisePdf', 'denoise_pdf', [null, 17, 211], ['maxArea' => 17, 'threshold' => 211], false],
@@ -37,7 +36,7 @@ foreach ($methods as [$method, $binary, $arguments, $options, $hasData]) {
         }
     };
 }
-foreach (['contrastPdf', 'denoisePdf', 'rotatePdf', 'redLinesPdf', 'detectTablesPdf', 'textLayerPdf', 'tablesToJson', 'extractCodes'] as $method) {
+foreach (['contrastPdf', 'denoisePdf', 'rotatePdf', 'redLinesPdf', 'detectTablesPdf', 'textLayerPdf', 'tablesToJson'] as $method) {
     $cases[$method.' supplied output'] = static function (string $root) use ($method): void {
         [$client, $input] = fixture($root);
         $output = $root.'/supplied output.pdf';

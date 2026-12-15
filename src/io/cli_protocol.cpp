@@ -134,10 +134,6 @@ Json execute(const Json& request, const std::string& op) {
         throw Failure("invalid_input", "input must be an existing regular file.");
     std::ifstream readable(input, std::ios::binary);
     if (!readable) throw Failure("invalid_input", "Cannot read input.");
-    if (op == "extract_codes") {
-        const auto data = read_json(input, "invalid_input");
-        if (!data.is_array()) throw Failure("invalid_input", "Code input must be a table array.");
-    }
     if (!output.empty() && occupied(output))
         throw Failure("output_exists", "Output already exists.");
     // Atomically claim this workspace. Never reuse stale artifacts or overwrite staged input.
@@ -147,7 +143,7 @@ Json execute(const Json& request, const std::string& op) {
                 !occupied(workspace / "result.json"),
             "workspace contains reserved paths: input, output or result.json.");
     fs::create_directory(workspace / "input");
-    const std::string filename = op == "extract_codes" ? "document.json" : "document.pdf";
+    const std::string filename = "document.pdf";
     const fs::path staged = fs::path("input") / filename;
     fs::copy_file(input, workspace / staged);
     std::vector<std::string> arguments{staged.string()};
@@ -168,8 +164,7 @@ Json execute(const Json& request, const std::string& op) {
         {"red_lines_pdf", "red_lines"},
         {"detect_tables_pdf", "detect_tables_docs"},
         {"text_layer_pdf", "text_layer_docs"},
-        {"tables_to_json", "json_docs"},
-        {"extract_codes", "codes"}};
+        {"tables_to_json", "json_docs"}};
     fs::path result;
     if (op == "process_pdf_debug") {
         response["data"] = Json::array();
@@ -193,8 +188,7 @@ Json execute(const Json& request, const std::string& op) {
         result = op == "process_pdf"
                      ? workspace / "result.json"
                      : workspace / "output" / directories.at(op) /
-                           ((op == "tables_to_json" || op == "extract_codes") ? "document.json"
-                                                                              : filename);
+                           (op == "tables_to_json" ? "document.json" : filename);
         if (op == "detect_tables_pdf") {
             response["hasTables"] = fs::is_regular_file(result);
             if (!response["hasTables"].get<bool>()) result.clear();
@@ -203,11 +197,11 @@ Json execute(const Json& request, const std::string& op) {
             if (!fs::is_regular_file(result))
                 throw Failure("processing_error", "Expected output is missing.");
             response["artifacts"]["output"] = result.string();
-            if (op == "process_pdf" || op == "tables_to_json" || op == "extract_codes") {
+            if (op == "process_pdf" || op == "tables_to_json") {
                 response["data"] = read_json(result, "processing_error");
                 if (!response["data"].is_array())
                     throw Failure("processing_error", "Expected an output array.");
-                if (op != "extract_codes") response["hasTables"] = !response["data"].empty();
+                response["hasTables"] = !response["data"].empty();
             }
         }
     }

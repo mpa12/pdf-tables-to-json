@@ -12,7 +12,7 @@ final class PdfTablesToJson
 {
     private const OPERATIONS = [
         'process_pdf', 'process_pdf_debug', 'contrast_pdf', 'denoise_pdf', 'rotate_pdf',
-        'red_lines_pdf', 'detect_tables_pdf', 'text_layer_pdf', 'tables_to_json', 'extract_codes',
+        'red_lines_pdf', 'detect_tables_pdf', 'text_layer_pdf', 'tables_to_json',
     ];
 
     private readonly string $binaryDirectory;
@@ -92,11 +92,6 @@ final class PdfTablesToJson
     public function tablesToJson(string $input, ?string $output = null): OperationResult
     {
         return $this->execute('tables_to_json', $input, $output);
-    }
-
-    public function extractCodes(string $input, ?string $output = null): OperationResult
-    {
-        return $this->execute('extract_codes', $input, $output);
     }
 
     private function execute(string $operation, string $input, ?string $output = null, array $options = []): OperationResult
@@ -230,7 +225,7 @@ final class PdfTablesToJson
 
     private function validateOperation(string $operation, \stdClass $response, array $artifacts, ?string $output): void
     {
-        if (in_array($operation, ['process_pdf', 'tables_to_json', 'extract_codes'], true) && ! isset($response->data)) {
+        if (in_array($operation, ['process_pdf', 'tables_to_json'], true) && ! isset($response->data)) {
             throw new \UnexpectedValueException('Operation requires a data array.');
         }
         if ($operation === 'detect_tables_pdf') {

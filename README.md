@@ -16,13 +16,31 @@ The library processes page images and uses OCR, making it suitable for scanned d
 
 ## PHP and other language bindings
 
-The PHP package is located in [`bindings/php`](bindings/php/README.md). It runs the C++ utilities as separate processes and provides methods for all ten operations. It requires PHP, Composer dependencies, and the project's installed binaries with their system libraries and OCR models. Composer does not install the native runtime.
+The PHP package is located in [`bindings/php`](bindings/php/README.md). It runs the C++ utilities as separate processes and provides methods for all nine operations. It requires PHP, Composer dependencies, and the project's installed binaries with their system libraries and OCR models. Composer does not install the native runtime.
 
 The shared [CLI JSON protocol](docs/3_cli_json_protocol.md) separates the bindings interface from text logs. PHP uses the same protocol that can be used from Python, Node.js, Go, and other languages. Legacy positional CLI invocations continue to work.
 
 PHP and the binaries must share a filesystem environment: file paths must be accessible to the child process. When using Docker, place the PHP worker and native programs in the same image; the PHP package does not invoke `docker exec` itself.
 
 ## Quick start
+
+### Native Debian package (without Docker)
+
+The project can build a `pdf-tables-to-json` `.deb` package containing the native
+CLI utilities. The initial CI package target is **Ubuntu 24.04 amd64**.
+Once you have downloaded a package for that system:
+
+```bash
+sudo apt install ./pdf-tables-to-json_0.1.0_amd64.deb
+process_pdf documents/1.pdf
+```
+
+System libraries, fonts, and Russian/English OCR models are resolved by `apt`.
+The PHP wrapper is installed separately; configure its binary directory as
+`/usr/bin`. Distribution OCR models may differ from the Docker models.
+
+See [building and distributing packages](docs/packaging.md) for local CPack
+commands, GitHub Actions artifacts, and publishing to GitHub Releases.
 
 ### Docker
 
@@ -175,11 +193,8 @@ In addition to the main pipeline, utilities are available for individual stages:
 | `red_lines_pdf` | PDF | `output/red_lines/` |
 | `text_layer_pdf` | PDF `[rus+eng]` | `output/text_layer_docs` |
 | `tables_to_json` | PDF | `output/json_docs` |
-| `extract_codes` | JSON | `output/codes` |
 | `process_pdf` | PDF `[workers]` | JSON on stdout, no files created |
 | `process_pdf_debug` | PDF | Intermediate PDFs and `output/json_docs` |
-
-`extract_codes` is a helper utility for extracting codes from JSON. Neither pipeline runs it automatically or requires the absence of files in `output/codes`.
 
 Input paths must be relative. All file output paths are resolved against the current working directory, not the source directory. Existing results from individual tools are not overwritten.
 
@@ -195,7 +210,6 @@ Library logic is located in `src/`, and CLI entry points are in `apps/`.
 | `src/tables` | Selection of pages containing tables and JSON cell export |
 | `src/pipeline` | In-memory page pipeline and subprocess-based debug pipeline |
 | `src/io` | Shell-free subprocess execution, temporary files with RAII cleanup, and output publication without overwriting |
-| `src/codes` | Code extraction from JSON |
 | `apps` | CLI argument parsing, usage messages, and error handling |
 | `tests` | Tests for tools, line detection, and I/O |
 | `documents` | Input PDFs |

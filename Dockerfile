@@ -16,7 +16,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=ocr-models /models/ /usr/share/tesseract-ocr/5/tessdata/
 WORKDIR /src
-COPY CMakeLists.txt ./
+COPY CMakeLists.txt README.md ./
+COPY cmake cmake/
 COPY apps apps/
 COPY src src/
 COPY tests tests/

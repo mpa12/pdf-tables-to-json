@@ -1,0 +1,68 @@
+name: Debian package
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+  pull_request:
+    paths:
+      - CMakeLists.txt
+      - cmake/**
+      - apps/**
+      - src/**
+      - tests/**
+      - .github/workflows/package.yml
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Ubuntu 24.04 amd64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            g++ cmake make pkg-config dpkg-dev \
+            libopencv-dev libpoppler-cpp-dev libcairo2-dev nlohmann-json3-dev \
+            libtesseract-dev libleptonica-dev tesseract-ocr-rus tesseract-ocr-eng \
+            fonts-dejavu-core qpdf
+      - name: Build and test
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 2
+          ctest --test-dir build --output-on-failure
+      - name: Build package
+        working-directory: build
+        run: cpack -G DEB
+      - name: Check package and install
+        run: |
+          package=$(find build/packages -maxdepth 1 -name '*.deb' -print)
+          test -n "$package"
+          dpkg-deb --info "$package"
+          dpkg-deb --contents "$package"
+          sudo apt-get install -y "./$package"
+          for tool in contrast_pdf denoise_pdf rotate_pdf detect_tables_pdf red_lines_pdf \
+            text_layer_pdf tables_to_json process_pdf process_pdf_debug; do
+            test -x "/usr/bin/$tool"
+            if ldd "/usr/bin/$tool" | grep -q 'not found'; then
+              exit 1
+            fi
+          done
+          dpkg-query -W pdf-tables-to-json
+      - name: Create checksum
+        working-directory: build/packages
+        run: sha256sum ./*.deb > SHA256SUMS
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: pdf-tables-to-json-ubuntu-24.04-amd64
+          path: |
+            build/packages/*.deb
+            build/packages/SHA256SUMS
+          if-no-files-found: error
