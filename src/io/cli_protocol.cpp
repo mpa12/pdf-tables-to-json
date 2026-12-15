@@ -185,10 +185,9 @@ Json execute(const Json& request, const std::string& op) {
             response["data"] = read_json(result, "processing_error");
         }
     } else {
-        result = op == "process_pdf"
-                     ? workspace / "result.json"
-                     : workspace / "output" / directories.at(op) /
-                           (op == "tables_to_json" ? "document.json" : filename);
+        result = op == "process_pdf" ? workspace / "result.json"
+                                     : workspace / "output" / directories.at(op) /
+                                           (op == "tables_to_json" ? "document.json" : filename);
         if (op == "detect_tables_pdf") {
             response["hasTables"] = fs::is_regular_file(result);
             if (!response["hasTables"].get<bool>()) result.clear();

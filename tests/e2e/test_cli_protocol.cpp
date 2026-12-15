@@ -73,9 +73,9 @@ int main(int argc, char** argv) {
             }
             return response;
         };
-        for (const std::string op : {"contrast_pdf", "denoise_pdf", "rotate_pdf", "red_lines_pdf",
-                                     "detect_tables_pdf", "text_layer_pdf", "tables_to_json",
-                                     "process_pdf", "process_pdf_debug"}) {
+        for (const std::string op :
+             {"contrast_pdf", "denoise_pdf", "rotate_pdf", "red_lines_pdf", "detect_tables_pdf",
+              "text_layer_pdf", "tables_to_json", "process_pdf", "process_pdf_debug"}) {
             auto req = request(pdf);
             if (op == "text_layer_pdf") req["options"]["languages"] = "eng";
             const auto response = invoke(op, req, "");
