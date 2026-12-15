@@ -7,12 +7,22 @@ $operation = basename($argv[0]);
 if (count($argv) !== 3 || $argv[1] !== '--request-json' || !str_starts_with($argv[2], '/')) { exit(99); }
 $request = json_decode(file_get_contents($argv[2]), true, 512, JSON_THROW_ON_ERROR);
 if ($request['protocolVersion'] !== 1 || !str_starts_with($request['input'], '/') || !is_dir($request['workspace'])) { exit(98); }
+file_put_contents($request['workspace'].'/invocation.json', json_encode([
+    'operation' => $operation, 'arguments' => array_slice($argv, 1), 'request' => $request,
+], JSON_THROW_ON_ERROR));
 $mode = trim(file_get_contents($request['input']));
 fwrite(STDERR, 'fixture diagnostic');
 if ($mode === 'timeout') {
-    // A worker inherits the session/group and must not outlive timeout cleanup.
-    $worker = proc_open([PHP_BINARY, '-r', 'usleep(800000); file_put_contents($argv[1], "orphan");', $request['input'].'.descendant'], [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $pipes);
-    usleep(2000000);
+    sleep(30);
+}
+if ($mode === 'descendant') {
+    // The worker records readiness itself, then remains alive until group termination.
+    $worker = proc_open([PHP_BINARY, '-r',
+        'file_put_contents($argv[1], (string) getmypid()); while (true) { usleep(100000); }',
+        $request['input'].'.ready'],
+        [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $pipes);
+    if (!is_resource($worker)) { exit(97); }
+    sleep(30);
 }
 if ($mode === 'error') {
     echo json_encode(['protocolVersion' => 1, 'status' => 'error', 'error' => ['code' => 'fixture_error', 'message' => 'Failure detail']]);

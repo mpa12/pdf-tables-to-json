@@ -1,0 +1,63 @@
+name: Build and test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cpp-style:
+    name: C++ code style
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install clang-format 14
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y clang-format-14
+      - name: Check C++ formatting
+        run: cmake -P cmake/Format.cmake
+
+  native:
+    name: C++ build and CTest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build native tools and run CTest
+        run: docker build --target build --progress plain .
+
+  php:
+    name: PHP bindings
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: bindings/php
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, dom, xml, posix
+          tools: composer:v2
+          coverage: none
+      - name: Install dependencies
+        run: composer install --prefer-dist --no-interaction --no-progress
+      - name: Check PHP formatting
+        run: composer lint
+      - name: Run binding tests
+        run: composer test
+      - name: Install Laravel for integration tests
+        run: composer require --dev 'laravel/framework:^12.0' --with-all-dependencies --prefer-dist --no-interaction --no-progress
+      - name: Run Laravel integration tests
+        run: composer test:laravel

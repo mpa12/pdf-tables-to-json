@@ -1,0 +1,68 @@
+#include "tables/detect_tables_pdf.h"
+using namespace parsing::detect_tables_pdf;
+
+void require(bool condition, const char* message) {
+    if (!condition) throw std::runtime_error(message);
+}
+
+int main() {
+    try {
+        cv::Mat blank(1000, 800, CV_8UC3, cv::Scalar(255, 255, 255));
+        require(!has_table(blank), "Blank page must not be a table");
+        cv::Mat frame = blank.clone();
+        cv::rectangle(frame, {100, 200}, {700, 800}, {0, 0, 0}, 3);
+        require(has_table(frame), "Closed rectangle must be a table");
+        cv::Mat grid = frame.clone();
+        cv::line(grid, {100, 500}, {700, 500}, {0, 0, 0}, 3);
+        cv::line(grid, {400, 200}, {400, 800}, {0, 0, 0}, 3);
+        require(has_table(grid), "Grid must be a table");
+        for (double angle : {-12.0, 12.0}) {
+            cv::Mat rotated;
+            const auto matrix = cv::getRotationMatrix2D({400, 500}, angle, 1);
+            cv::warpAffine(frame, rotated, matrix, frame.size(), cv::INTER_LINEAR,
+                           cv::BORDER_CONSTANT, cv::Scalar(255, 255, 255));
+            require(has_table(rotated), "Inclined rectangle must be a table");
+        }
+        for (double angle : {-12.0, -5.0, -3.0, -1.0, 1.0, 3.0, 5.0, 12.0}) {
+            for (int gap : {0, 1, 2, 3, 10}) {
+                cv::Mat thin = blank.clone();
+                cv::rectangle(thin, {100, 200}, {700, 800}, {0, 0, 0}, 1);
+                if (gap) cv::rectangle(thin, {98, 198}, {100 + gap, 200 + gap},
+                                       {255, 255, 255}, cv::FILLED);
+                cv::Mat rotated, gray, ink;
+                cv::warpAffine(thin, rotated, cv::getRotationMatrix2D({400, 500}, angle, 1),
+                               thin.size(), cv::INTER_LINEAR, cv::BORDER_CONSTANT, {255, 255, 255});
+                cv::cvtColor(rotated, gray, cv::COLOR_BGR2GRAY);
+                cv::threshold(gray, ink, 200, 255, cv::THRESH_BINARY_INV);
+                const auto closed = [](cv::Mat mask) {
+                    std::vector<std::vector<cv::Point>> contours;
+                    std::vector<cv::Vec4i> hierarchy;
+                    cv::findContours(mask, contours, hierarchy, cv::RETR_TREE, cv::CHAIN_APPROX_SIMPLE);
+                    return std::any_of(hierarchy.begin(), hierarchy.end(), [](const cv::Vec4i& h) { return h[3] >= 0; });
+                };
+                require(closed(ink) == (gap == 0), "Thin frame fixture topology is incorrect");
+                const auto geometry = line_detection::detect(rotated, {0.02, true});
+                require(closed(line_detection::rasterize(geometry, thin.size())) == (gap == 0),
+                        "Geometry must preserve supported thin corners but not close broken corners");
+                require(has_table(rotated) == (gap == 0), "Thin inclined frame classification failed");
+            }
+        }
+        cv::Mat open = frame.clone();
+        cv::rectangle(open, {300, 180}, {500, 220}, {255, 255, 255}, cv::FILLED);
+        require(!has_table(open), "Open frame must not be a table");
+        cv::Mat lines = blank.clone();
+        cv::line(lines, {100, 200}, {700, 200}, {0, 0, 0}, 3);
+        cv::line(lines, {100, 800}, {700, 800}, {0, 0, 0}, 3);
+        cv::line(lines, {80, 230}, {80, 770}, {0, 0, 0}, 3);
+        cv::line(lines, {720, 230}, {720, 770}, {0, 0, 0}, 3);
+        require(!has_table(lines), "Disconnected lines must not be a table");
+        cv::Mat ellipse = blank.clone();
+        cv::ellipse(ellipse, {400, 500}, {250, 300}, 0, 0, 360, {0, 0, 0}, 3);
+        require(!has_table(ellipse), "Ellipse must not be a table");
+        std::cout << "All table detection tests passed\n";
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << "Test failed: " << error.what() << '\n';
+        return 1;
+    }
+}

@@ -18,7 +18,7 @@ The library processes page images and uses OCR, making it suitable for scanned d
 
 The PHP package is located in [`bindings/php`](bindings/php/README.md). It runs the C++ utilities as separate processes and provides methods for all ten operations. It requires PHP, Composer dependencies, and the project's installed binaries with their system libraries and OCR models. Composer does not install the native runtime.
 
-The shared [CLI JSON protocol](docs/cli-protocol.md) separates the bindings interface from text logs. PHP uses the same protocol that can be used from Python, Node.js, Go, and other languages. Legacy positional CLI invocations continue to work.
+The shared [CLI JSON protocol](docs/3_cli_json_protocol.md) separates the bindings interface from text logs. PHP uses the same protocol that can be used from Python, Node.js, Go, and other languages. Legacy positional CLI invocations continue to work.
 
 PHP and the binaries must share a filesystem environment: file paths must be accessible to the child process. When using Docker, place the PHP worker and native programs in the same image; the PHP package does not invoke `docker exec` itself.
 
@@ -72,6 +72,34 @@ Convert a PDF to JSON:
 ```
 
 Binaries are located in `build/bin/`. For reproducible OCR results, use the same `tessdata_best` models pinned in the Dockerfile: system-provided models may produce different text.
+
+## Code style checks
+
+PHP uses Laravel Pint (Laravel preset); C++ uses clang-format **14**, configured
+in `.clang-format`. These check formatting, not semantic bugs or type safety.
+Install clang-format 14 using your system package manager and PHP development
+dependencies with `composer --working-dir=bindings/php install`.
+
+Run checks from the repository root (nonzero exit status on violations):
+
+```bash
+composer --working-dir=bindings/php lint
+cmake -P cmake/Format.cmake
+```
+
+Apply formatting explicitly:
+
+```bash
+composer --working-dir=bindings/php format
+cmake -DFIX=ON -P cmake/Format.cmake
+```
+
+Pint checks PHP sources, configuration, and tests, excluding `vendor` by default.
+The C++ script checks `.cpp` and `.h` files in `apps`, `src`, and `tests`, never
+build directories. It needs no configured build or PDF dependencies. If the
+executable is not on PATH, pass `-DCLANG_FORMAT=/path/to/clang-format-14` before `-P`.
+For an already configured build, the equivalent CMake targets are `lint-cpp`
+and `format-cpp`, for example `cmake --build build --target lint-cpp`.
 
 ## Usage
 
@@ -180,6 +208,6 @@ Tests include headers and link against libraries rather than including `.cpp` fi
 
 ## Documentation
 
-- [General guide](docs/README.cpp.md)
-- [Text recognition and text layers](docs/README.text-layer.md)
-- [Extracting tables to JSON](docs/README.tables-to-json.md)
+- [General guide](docs/1_build_and_usage.md)
+- [Text recognition and text layers](docs/8_ocr_and_text_layers.md)
+- [Extracting tables to JSON](docs/9_table_export.md)

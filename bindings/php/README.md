@@ -130,7 +130,25 @@ Constructor injection is also available: `\Mpa12\PdfTablesToJson\PdfTablesToJson
 Create `storage/app/pdf-tools` during deployment, or the configured workspace
 directory. The configuration publishing tag is `pdf-tools-config`. Use a queue
 for long-running operations; its timeout should exceed the processing timeout.
-To test integration with an installed Laravel version, run `php tests/laravel.php`.
+To test integration with an installed Laravel version, run `composer test:laravel`
+(or `php tests/laravel/run.php`). This optional smoke test checks explicit configuration,
+singleton resolution, Facade argument forwarding and result cleanup; it does not
+assert environment-derived defaults or config publishing. It reports a skip when
+Laravel is unavailable. Use `PDF_TOOLS_AUTOLOAD` explicitly if Laravel lives in
+another application's Composer dependencies.
+
+## Code style
+
+Install development dependencies and run Laravel Pint from this directory:
+
+```sh
+composer install
+composer lint     # Check only; exits nonzero on style violations.
+composer format   # Apply fixes.
+```
+
+`pint.json` selects the Laravel preset. Checks include `src`, `config`, and
+`tests`; Composer dependencies in `vendor` are excluded by Pint.
 
 ## Testing without PDF dependencies
 
@@ -140,9 +158,26 @@ php tests/run.php
 PDF_TOOLS_AUTOLOAD=/path/to/backend/vendor/autoload.php php tests/run.php
 ```
 
-Tests create temporary executable fixtures inside `tests` and verify all
-methods, empty detection, strict protocol validation, errors, timeouts,
-preservation of external outputs, workspace isolation, and paths containing
-spaces/metacharacters. On Linux, they also verify descendant termination on
-timeout. Installing Composer dependencies or actual PDF tools is not required
-if Symfony is already available through the supplied autoloader.
+Both entrypoints share a bootstrap that uses this package's `vendor/autoload.php`
+by default; there is no automatic sibling-application fallback. The explicit
+`PDF_TOOLS_AUTOLOAD` override supplies dependencies while tests use this checkout's
+source code. No PHPUnit or actual PDF tools are needed.
+
+`tests/run.php` explicitly loads the contract groups in `tests/cases/`: operations
+(routing and option validation), protocol (responses and empty results), results
+(serialization and lifetime), paths (filesystem safety), and timeout. Each group
+returns named cases without running them. Shared helpers live in `tests/support/`;
+the executable test double lives in `tests/fixtures/`. The optional Laravel suite
+has its own entrypoint at `tests/laravel/run.php`.
+
+The lightweight runner reports each named case, aggregates failures, and exits
+nonzero if any case fails. Each case gets its own directory under the system temp
+directory, removed in `finally`. Tests cover executable routing, default and custom
+options, exact returned data, empty detection, protocol errors, serialization,
+output path rejection, symlink-safe cleanup, result lifetime and paths with spaces
+and metacharacters. The fixture is a protocol test double, not a test of native PDF
+processing or native atomic publication. On Linux with `/proc`, `posix_kill`, and
+`/bin/setsid`, the timeout test requires a worker readiness signal and checks that
+its PID has terminated (including a zombie awaiting reaping). Unsupported
+platform capabilities are reported as explicit skips. Existing dependencies may
+be reused through the supplied autoloader without installing anything.
