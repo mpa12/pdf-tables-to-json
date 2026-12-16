@@ -6,13 +6,30 @@ C++ library and CLI for extracting ruled tables from PDFs into JSON, including s
 
 ### Native utilities
 
-For **Ubuntu 24.04 amd64**, download and unpack the `.deb` package from the project's **Debian package** GitHub Actions artifact, or from a release if available, then install it:
+For **Ubuntu 24.04 amd64**, install the latest published GitHub Release from the terminal (requires `curl`):
 
 ```bash
-sudo apt install ./pdf-tables-to-json_0.1.0_amd64.deb
+(
+  set -eu
+  tmp_dir=$(mktemp -d)
+  trap 'rm -rf "$tmp_dir"' EXIT
+  cd "$tmp_dir"
+
+  base_url="https://github.com/mpa12/pdf-tables-to-json/releases/latest/download"
+  package="pdf-tables-to-json_ubuntu-24.04_amd64.deb"
+
+  curl --fail --location --show-error "$base_url/$package" --output "$package"
+  curl --fail --location --show-error "$base_url/SHA256SUMS" --output SHA256SUMS
+  sha256sum -c SHA256SUMS
+  sudo apt install "./$package"
+)
 ```
 
-Use the filename of the downloaded version. `apt` installs system dependencies and Russian/English OCR models; utilities are installed in `/usr/bin`. For other systems, see [building from source](docs/1_build_and_usage.md#build-and-runtime-requirements).
+The release must include both the package and `SHA256SUMS`; Actions artifacts alone are not available at this URL. For a reproducible installation, replace `releases/latest/download` with `releases/download/v0.1.0` (or another published tag with these assets). If a new release is published between the two downloads, checksum verification may fail; retry or pin a tag. Checksums verify download integrity, not publisher identity.
+
+`apt` installs system dependencies and Russian/English OCR models; utilities are installed in `/usr/bin`. To update, run the installation commands again. This does not configure an APT repository, so it does not enable automatic updates through `apt upgrade`.
+
+Alternatively, download and unpack the **Debian package** GitHub Actions artifact, then run `sudo apt install ./pdf-tables-to-json_ubuntu-24.04_amd64.deb`. For other systems, see [building from source](docs/1_build_and_usage.md#build-and-runtime-requirements).
 
 ## Usage
 

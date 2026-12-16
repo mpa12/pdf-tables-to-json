@@ -55,9 +55,13 @@ jobs:
             fi
           done
           dpkg-query -W pdf-tables-to-json
-      - name: Create checksum
+      - name: Prepare release files
         working-directory: build/packages
-        run: sha256sum ./*.deb > SHA256SUMS
+        run: |
+          packages=(./*.deb)
+          test "${#packages[@]}" -eq 1
+          mv "${packages[0]}" pdf-tables-to-json_ubuntu-24.04_amd64.deb
+          sha256sum pdf-tables-to-json_ubuntu-24.04_amd64.deb > SHA256SUMS
       - name: Upload package
         uses: actions/upload-artifact@v6
         with:
