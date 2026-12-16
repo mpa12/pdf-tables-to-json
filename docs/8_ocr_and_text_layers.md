@@ -12,7 +12,11 @@ OCR reads each cell separately and also reads text outside cells. It can return 
 ./build/bin/text_layer_pdf input.pdf eng
 ```
 
-The optional language string defaults to `rus+eng`; requested Tesseract models must be installed. Output is `output/text_layer_docs/input.pdf`. Input must be relative, and existing output is not overwritten. Protocol mode exposes `options.languages`; its identifiers must be nonempty ASCII letters/digits/underscores joined with `+`.
+Use a relative input path. Both examples write to `output/text_layer_docs/input.pdf`. Choose one example or use separate working directories. The tool never overwrites an existing file.
+
+Install the Tesseract models for the languages you select. The default is `rus+eng`. To read English alone, pass `eng`.
+
+In protocol mode, set `options.languages` to one or more identifiers separated by `+`. Each identifier must contain at least one character. Use only ASCII letters, digits, and underscores.
 
 Header: [`src/ocr/text_layer_pdf.h`](../src/ocr/text_layer_pdf.h).
 

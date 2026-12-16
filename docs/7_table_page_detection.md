@@ -31,7 +31,9 @@ One matching rectangle keeps the whole page, even if the rectangle is tilted. Di
 
 ## Relationship to extraction
 
-The fast pipeline uses `has_table` to avoid OCR on rejected pages. The debug pipeline writes the selected pages, then applies OCR and table export to that reduced PDF. Consequently pipeline `page` values refer to retained-page order, not original-page indices.
+`process_pdf` calls `has_table` and skips OCR on pages that fail the check. `process_pdf_debug` writes the selected pages to a PDF, then runs OCR and export on that file.
+
+Both pipelines number the pages they keep, starting at 1. If the detector keeps only source pages 3 and 7, their JSON `page` values are 1 and 2.
 
 Detection and export use different checks. A decorative border or tilted frame can pass detection but produce no table or a single unwanted cell.
 

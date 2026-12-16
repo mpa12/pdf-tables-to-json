@@ -40,7 +40,9 @@ On success, the core returns page results in source order. The CLI then writes J
 
 `process_pdf_debug(input, binaries)` runs six tools in order with default settings. Each reads the PDF from the previous step. Preprocessing and detection save pages as images in a PDF. OCR adds invisible text, and export reads it with Poppler. See the [stage list](1_build_and_usage.md).
 
-Helpers run through argument-vector subprocess APIs, not a shell. The CLI resolves the helper directory beside its own executable through `/proc/self/exe`. Stage output is kept for diagnosis, and a failed stage stops subsequent work. This path is not a transaction across all stages: already-published artifacts remain.
+The CLI uses `/proc/self/exe` to find the six tools beside its own executable. It passes arguments directly to each tool without a shell.
+
+If a stage fails, the pipeline stops. Earlier stages leave their files in place so you can inspect them.
 
 Fast mode passes images and words directly between libraries. It runs no helper programs and creates no searchable PDF. Debug mode renders pages again and reads text from a PDF layer, so the results can differ.
 
@@ -54,7 +56,9 @@ The shared detector header is [`src/image/line_detection.h`](../src/image/line_d
 - Table-page detection, OCR cell discovery, and export use 2%.
 - OCR selectively expands an erasure mask; export performs restricted grid repairs. Neither changes the shared detector contract.
 
-The high-level image entry points expect normal page images in BGR (`CV_8UC3`). `remove_low_contrast` returns a single-channel binary image, so convert it to BGR before composing it with the other page functions. Image-space cells/masks use pixels with a top-left origin. OCR/export `Word` boxes use top-left coordinates in PDF points: `points = pixels * 72 / dpi`.
+Pass BGR page images (`CV_8UC3`) to the image functions. `remove_low_contrast` returns a single-channel binary image. Convert it back to BGR before the next stage.
+
+Cells, masks, and `Word` boxes all use the top-left corner as the origin. Cells and masks use pixels. OCR and export use PDF points for word boxes: `points = pixels * 72 / dpi`. At 300 DPI, 100 pixels equal 24 points.
 
 Useful interfaces:
 

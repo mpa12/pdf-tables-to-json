@@ -6,13 +6,13 @@
 
 Run commands from the repository root. Use Docker for local development. You don’t need to install CMake or PDF and OCR libraries on your machine.
 
+Save your PDF as `documents/input.pdf` before running the commands below. The first build needs internet access to download dependencies and the OCR models pinned in the Dockerfile.
+
 ```bash
 LOCAL_UID=$(id -u) LOCAL_GID=$(id -g) docker compose up -d --build
 docker compose exec -T pdf-tools process_pdf documents/input.pdf
 docker compose down
 ```
-
-Put your PDF in `documents/input.pdf`. The first build downloads dependencies and specific OCR models, so it needs internet access.
 
 Compose mounts the repository at `/project`, but the image contains the compiled tools. **Rebuild the image after changing native code.** Git ignores `documents/` and `output/`. Don’t commit private PDFs or generated files.
 

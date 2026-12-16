@@ -42,7 +42,9 @@ The cavity rule ignores the usual area setting. It checks shapes, not letters. I
 
 A high `max_area` can erase punctuation, accents and small characters. The tool keeps specks attached to text or lines because it sees them as part of the same shape. Gray or colored backgrounds can also join shapes and make white patches visible.
 
-Page count and order are retained; page dimensions are rounded through rasterization. Original searchable text and vector/interactive PDF structure are not preserved. In the fast pipeline this step follows binary contrast thresholding; running it independently on a color PDF is a different input condition.
+The output keeps all pages in order. Rasterization rounds page dimensions and removes searchable text, vector objects, and interactive features.
+
+In `process_pdf`, denoising runs after contrast thresholding. If you run `denoise_pdf` on the original color PDF, it sees different pixels and may remove different marks.
 
 ## Errors and tests
 

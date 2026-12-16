@@ -36,7 +36,9 @@ Detector segments seed a separate fit to the original dark stroke:
 
 The implementation samples 79 positions, requires at least 40 usable samples, and rejects fits with RMS center deviation above one pixel. These are internal pixel heuristics, not CLI options. Re-estimating from source strokes allows small skew to survive the shared geometry detector's near-axis treatment.
 
-The PDF wrapper skips rotation when the absolute correction is at most 0.001°. Otherwise, an affine rotation with cubic interpolation expands the canvas to retain corners and fills exposed regions white. Positive applied angles are counterclockwise. Pages with no usable vote are retained without rotation.
+The tool leaves the page angle unchanged if no lines qualify for a vote or if the correction is 0.001° or less in either direction.
+
+For larger corrections, the tool rotates the page with an affine transform and cubic interpolation. Positive angles rotate the page counterclockwise. The canvas expands to keep all four corners, and the tool fills the new margins with white.
 
 ## Red-line diagnostics
 

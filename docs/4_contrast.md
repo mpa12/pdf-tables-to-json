@@ -14,7 +14,9 @@
 
 Use a relative path to an existing PDF. Choose an integer threshold from 0 to 255 (default: **180**).
 
-Run only one example. Both write to `output/contrast_docs/input.pdf` under the working directory, and neither overwrites files. For absolute paths or a custom destination, use the [CLI protocol](3_cli_json_protocol.md) and set `options.threshold`.
+Both examples write to `output/contrast_docs/input.pdf` in the working directory. To compare thresholds, run each example in a separate working directory. The tool refuses to overwrite the first result.
+
+For absolute paths or a custom destination, use the [CLI protocol](3_cli_json_protocol.md). Set `options.threshold` to change the default threshold.
 
 Header: [`src/pdf/contrast_pdf.h`](../src/pdf/contrast_pdf.h).
 

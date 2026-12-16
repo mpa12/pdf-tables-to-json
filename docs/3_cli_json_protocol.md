@@ -60,12 +60,19 @@ On success, the tool exits with code 0. It writes one JSON document and a newlin
 {"protocolVersion":1,"status":"ok","artifacts":{"output":"/absolute/result.pdf"}}
 ```
 
-- PDF transforms omit `data` and return `artifacts.output` pointing to their generated PDF.
-- `detect_tables_pdf` additionally returns `hasTables`; when no tables are found it succeeds with `artifacts: {}`, `hasTables: false`, and no `data` field. No requested output is created in this case.
+PDF transforms omit `data`. `artifacts.output` points to the PDF they create.
+
+**What `hasTables` means.** Detection and debug mode report whether the detector kept any pages. Extraction and export report whether the JSON array contains tables. A page can pass detection but yield no cells.
+
+- `detect_tables_pdf` succeeds when no pages match. It responds with `artifacts: {}`, `hasTables: false`, and no `data` field. No requested output is created in this case.
 - `process_pdf` and `tables_to_json` return the decoded table array as `data` and `hasTables` based on whether that array is nonempty. `artifacts.output` is the corresponding JSON file. `process_pdf`'s legacy stdout array is captured to `workspace/result.json`, not discarded or treated as diagnostics.
 - `process_pdf_debug` returns existing stage artifacts named `contrast`, `denoise`, `rotated`, `detected`, `textLayer`, `json`. It returns `hasTables` based on detected PDF existence and decoded table `data` when JSON was generated; otherwise `data` is `[]`. A no-tables result normally has only the first three artifacts.
 
-Artifact paths are absolute. If `output` was requested, the principal artifact is copied there without replacing an existing entry and its reported path is updated. For array operations this means JSON; for debug this means the final JSON (`artifacts.json`). Debug with no tables does not publish an output. Output's parent directory must already exist. Existing destinations, including symlinks, are rejected before processing; publication also refuses concurrent overwrite. Publication copies to a sibling temporary file and atomically hard-links it to the destination without replacement; partial copies never become visible at the destination. The destination filesystem must support hard links. Other intermediate artifacts remain inside the workspace.
+**Where files go.** `artifacts` lists absolute paths. If you set `output`, the adapter copies the main result there and reports the new path. Other files stay in the workspace. For `process_pdf` and `tables_to_json`, the main result is the JSON array. For `process_pdf_debug`, it is the final JSON file (`artifacts.json`). If the detector keeps no pages, debug mode creates no file at `output`.
+
+**How to choose `output`.** Create the parent directory first. Choose an unused filename on a filesystem that supports hard links. The adapter rejects existing entries, including symlinks, before processing.
+
+The adapter copies the result to a temporary file in the destination directory, then creates a hard link at `output`. Readers never see a partial copy. If another process creates the destination first, the adapter leaves that file intact.
 
 ## Errors
 

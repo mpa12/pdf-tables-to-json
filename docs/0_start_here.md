@@ -1,6 +1,6 @@
 # Developer documentation
 
-This library finds cells by their borders, reads the text with OCR and exports tables as JSON. Use your own files for paths like `input.pdf` and `tables.json`. You don’t need sample files from the repository.
+The library uses visible cell borders to find tables in PDFs. It reads Russian and English text with OCR and exports the tables as JSON. In the examples, replace `input.pdf` with your own PDF and choose a new filename for `tables.json`.
 
 ## Contents
 
@@ -22,6 +22,8 @@ For PHP and Laravel integration, see the [PHP binding](https://github.com/mpa12/
 
 For development setup, tests, formatting, and pull requests, see the [contributor guide](10_contributing.md).
 
+## Choose a command
+
 - To get JSON directly, run `process_pdf`.
 - To inspect the PDF after each stage, run `process_pdf_debug`. OCR results may differ from `process_pdf`.
 - If the PDF already has readable text, run `tables_to_json`.
@@ -30,9 +32,9 @@ For development setup, tests, formatting, and pull requests, see the [contributo
 
 - Run build commands from the project root. Local executables are in `build/bin/`; installed and container executables can be invoked by name.
 - With positional arguments, use **relative input paths**. Tools write files under the working directory. For protocol requests, use **absolute paths** and a new workspace.
-- Tools never overwrite output files. If two inputs share a filename, use separate working directories or workspaces.
+- Tools refuse to overwrite files they create. If two inputs share a filename, use separate working directories or workspaces. When you redirect stdout with `>`, the shell clears any existing destination before the tool starts.
 - Keep the original PDF. Converting pages to images removes text layers, vector data and interactive features.
-- Empty detection is normally a successful result, not a processing error. Check the operation-specific output contract.
+- Check the exit code first. On success (code `0`), `process_pdf` prints `[]` if it exports no tables. If no pages match, `detect_tables_pdf` saves no PDF.
 - The tools need visible table borders. Check the results for missing or damaged borders, merged cells and OCR errors.
 
 See the [project overview](../README.md) for a shorter introduction. Detailed commands and test groups are maintained in the [build guide](1_build_and_usage.md).

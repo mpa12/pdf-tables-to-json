@@ -6,9 +6,9 @@ It does not include the
 
 ## Supported build environment
 
-The workflow builds the package on **Ubuntu 24.04, amd64** without Docker.
+The workflow builds and tests separate amd64 packages in **Debian 12** and **Ubuntu 24.04** containers.
 Other Debian and Ubuntu releases may use different library names and versions.
-For Debian 12, build and test the package on Debian 12.
+Install only the package built for your distribution.
 
 The package uses the distribution's Russian and English Tesseract models.
 They may produce different OCR results from the pinned `tessdata_best` models
@@ -44,13 +44,15 @@ than only `dpkg -i`, resolves these dependencies from configured repositories.
 
 ## Install
 
+Run `apt` from the directory that contains the `.deb` file. Replace `0.1.0` with the version you built. To test the installation, run `process_pdf` from a directory that contains `documents/input.pdf`.
+
 ```sh
 sudo apt install ./pdf-tables-to-json_0.1.0_amd64.deb
-process_pdf documents/input.pdf
 ```
 
-The command example assumes `documents/input.pdf` exists relative to the
-current directory.
+```sh
+process_pdf documents/input.pdf
+```
 
 Install a newer package using the same `apt install ./...deb` command to update.
 Remove the installed tools with `sudo apt remove pdf-tables-to-json`.
@@ -60,40 +62,44 @@ Remove the installed tools with `sudo apt remove pdf-tables-to-json`.
 The **Debian package** workflow runs manually, on `v*` tags, and on pull requests
 that change native code or packaging. It builds the tools, runs CTest, packages
 them, installs the package, checks that the installed executables exist and
-have no missing shared libraries, and uploads a ZIP artifact containing:
+have no missing shared libraries, and uploads one ZIP artifact per target:
 
-- `pdf-tables-to-json_ubuntu-24.04_amd64.deb`, renamed to a stable asset filename;
-- `SHA256SUMS`, generated after renaming, for checking download integrity.
+| Target | Package | Checksum file |
+| --- | --- | --- |
+| Debian 12 | `pdf-tables-to-json_debian-12_amd64.deb` | `SHA256SUMS-debian-12` |
+| Ubuntu 24.04 | `pdf-tables-to-json_ubuntu-24.04_amd64.deb` | `SHA256SUMS` |
+
+Unpack the matching artifact in an empty directory. For Debian 12, run:
+
+```sh
+sha256sum -c SHA256SUMS-debian-12 && sudo apt install ./pdf-tables-to-json_debian-12_amd64.deb
+```
+
+For Ubuntu 24.04, run:
+
+```sh
+sha256sum -c SHA256SUMS && sudo apt install ./pdf-tables-to-json_ubuntu-24.04_amd64.deb
+```
 
 The stable filename does not change the version inside the package. Local CPack
 builds still use the versioned filename described above.
 
-The installation check runs on the build runner, which already has development
+The installation check runs in the build container, which already has development
 dependencies. It is not a clean-system installation test. Before publishing,
-check installation and PDF processing in a fresh Ubuntu 24.04 VM as well.
+check installation and PDF processing on clean installations of both distributions as well.
 
 To distribute a version:
 
 1. Update `PROJECT_VERSION` in `CMakeLists.txt` and commit the release changes.
 2. Create and push a matching tag, for example `v0.1.0`.
-3. Download and unpack the workflow artifact from GitHub Actions.
-4. Create a GitHub Release for that tag and attach
-   `pdf-tables-to-json_ubuntu-24.04_amd64.deb` and `SHA256SUMS` as separate assets,
-   without renaming them. Do not attach only the artifact ZIP.
-5. State **Ubuntu 24.04 amd64** in the release description. For stable releases,
-   ensure GitHub marks the intended release as latest so the README's installation
-   URL resolves to it.
+3. Download and unpack both workflow artifacts from GitHub Actions.
+4. Create a GitHub Release for that tag and attach all four files listed above
+   as separate assets without renaming them. Do not attach only the ZIP files.
+5. State both supported distributions and the amd64 architecture in the release
+   description. Mark the intended stable release as latest so the
+   [README installer](../README.md#native-utilities) can download the matching pair.
 
-The [README installation commands](../README.md#native-utilities) download the
-latest release assets, verify the checksum, and install the package with `apt`.
-They require a published release containing both assets; running the workflow
-alone does not publish them. The permanent latest-package URL is:
-
-```text
-https://github.com/mpa12/pdf-tables-to-json/releases/latest/download/pdf-tables-to-json_ubuntu-24.04_amd64.deb
-```
-
-For a pinned version, use `releases/download/v0.1.0` instead of
+For a pinned version, use `releases/download/<tag>` instead of
 `releases/latest/download` for both downloads, choosing a tag that contains the
 stable asset names. Pinning also avoids checksum failures if the latest release
 changes between downloads. Checksums check integrity, not publisher identity.
@@ -102,5 +108,4 @@ repository and does not provide updates through `apt upgrade`.
 
 Publishing a Release is deliberately manual. Workflow artifacts are temporary
 build outputs, not permanent public release storage. Do not commit generated
-packages to Git. In a directory containing the downloaded package and checksum
-file, run `sha256sum -c SHA256SUMS` to verify integrity.
+packages to Git.

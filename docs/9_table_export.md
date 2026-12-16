@@ -57,7 +57,9 @@ The tool finds cells before it reads text. It cannot infer a table from spaces o
 
 ## Limitations and diagnostics
 
-Borderless tables, pale/dashed/short rules, major gaps, substantial skew, and perspective distortion may be missed. Nearby or shared borders can merge tables. Decorative rectangles can become single-cell tables. Words crossing a boundary are assigned whole, not split, and inaccurate OCR boxes can select the wrong cell. Reading order assumes horizontal left-to-right text.
+- **Missing tables:** Check for missing, pale, dashed, or short borders. Large gaps, skew, and perspective distortion can also prevent the tool from finding cells.
+- **Extra or combined tables:** A decorative rectangle can look like a single cell. Nearby or shared borders can join separate tables.
+- **Misplaced words:** The tool assigns each word to the cell with the greatest overlap. It never splits a word across cells. Check OCR bounding boxes if words appear in the wrong cell. The tool assumes horizontal, left-to-right text.
 
 If the PDF has no usable text, the tool warns you and leaves cells empty. If a page has no cells to export, it warns you and skips the page. Neither case is an error. Use standalone or debug mode to see warnings. Fast mode hides them.
 

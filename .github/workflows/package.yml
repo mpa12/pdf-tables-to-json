@@ -19,19 +19,37 @@ permissions:
 
 jobs:
   package:
-    name: Ubuntu 24.04 amd64
+    name: ${{ matrix.target }} amd64
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: ubuntu-24.04
+            image: ubuntu:24.04
+            checksums: SHA256SUMS
+          - target: debian-12
+            image: debian:bookworm-slim
+            checksums: SHA256SUMS-debian-12
     runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      PACKAGE: pdf-tables-to-json_${{ matrix.target }}_amd64.deb
+      CHECKSUMS: ${{ matrix.checksums }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
       - name: Install build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y \
-            g++ cmake make pkg-config dpkg-dev libgtest-dev libgmock-dev \
+          apt-get update
+          apt-get install --no-install-recommends -y \
+            ca-certificates git g++ cmake make pkg-config dpkg-dev libgtest-dev libgmock-dev \
             libopencv-dev libpoppler-cpp-dev libcairo2-dev nlohmann-json3-dev \
             libtesseract-dev libleptonica-dev tesseract-ocr-rus tesseract-ocr-eng \
             fonts-dejavu-core qpdf
+      - uses: actions/checkout@v5
       - name: Build and test
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -46,7 +64,7 @@ jobs:
           test -n "$package"
           dpkg-deb --info "$package"
           dpkg-deb --contents "$package"
-          sudo apt-get install -y "./$package"
+          apt-get install -y "./$package"
           for tool in contrast_pdf denoise_pdf rotate_pdf detect_tables_pdf red_lines_pdf \
             text_layer_pdf tables_to_json process_pdf process_pdf_debug; do
             test -x "/usr/bin/$tool"
@@ -60,13 +78,14 @@ jobs:
         run: |
           packages=(./*.deb)
           test "${#packages[@]}" -eq 1
-          mv "${packages[0]}" pdf-tables-to-json_ubuntu-24.04_amd64.deb
-          sha256sum pdf-tables-to-json_ubuntu-24.04_amd64.deb > SHA256SUMS
+          mv "${packages[0]}" "$PACKAGE"
+          sha256sum "$PACKAGE" > "$CHECKSUMS"
+          sha256sum -c "$CHECKSUMS"
       - name: Upload package
         uses: actions/upload-artifact@v6
         with:
-          name: pdf-tables-to-json-ubuntu-24.04-amd64
+          name: pdf-tables-to-json-${{ matrix.target }}-amd64
           path: |
-            build/packages/*.deb
-            build/packages/SHA256SUMS
+            build/packages/${{ env.PACKAGE }}
+            build/packages/${{ env.CHECKSUMS }}
           if-no-files-found: error

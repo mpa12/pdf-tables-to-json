@@ -32,11 +32,14 @@ Executables are written to `build/bin/`. Optional installation:
 cmake --install build --prefix "$HOME/.local"
 ```
 
-Installation currently installs executables, not a packaged C++ SDK with exported CMake targets or installed headers. OCR needs models for the requested languages. The Dockerfile pins Russian and English `tessdata_best` models; other model versions may change recognition results. `qpdf` must be available on PATH for the standalone text-layer/debug path. The in-memory pipeline does not launch it.
+The installer provides executables, not a C++ SDK. It does not install headers or export CMake targets.
+
+- **OCR:** Install models for the languages you request. The Dockerfile pins Russian and English `tessdata_best` models. Other versions may produce different text.
+- **Text layers and debugging:** Put `qpdf` on `PATH` for `text_layer_pdf` and `process_pdf_debug`. The in-memory `process_pdf` pipeline does not run `qpdf`.
 
 ## Native Debian package
 
-The project builds a `pdf-tables-to-json` `.deb` package for **Ubuntu 24.04 amd64**. After downloading a package for that system:
+The project builds separate amd64 packages for **Debian 12** and **Ubuntu 24.04**. Use the [release installer](../README.md#native-utilities) or install a locally built package:
 
 ```sh
 sudo apt install ./pdf-tables-to-json_0.1.0_amd64.deb
@@ -63,6 +66,8 @@ The Docker build compiles, runs CTest, and installs all nine executables. It req
 
 ## End-to-end extraction
 
+Choose one command and a new output filename. The shell clears an existing `tables.json` before the command starts.
+
 ```sh
 ./build/bin/process_pdf input.pdf > tables.json
 ./build/bin/process_pdf input.pdf 4 > tables.json
@@ -72,7 +77,7 @@ Choose 1–32 workers (default: 2). The processing stages and OCR languages (`ru
 
 The command writes a JSON array to stdout and creates no intermediate files. If it extracts no tables, it prints `[]`. Results follow the source order, but `page` counts **only the pages the detector kept**. See the [schema](9_table_export.md).
 
-Check the exit status, not just the output file. The shell creates or clears the file before the command starts. If a page fails, the CLI prints no array. If writing to stdout fails, the file may contain only part of the array.
+Check the exit status, not just the output file. If a page fails, the CLI prints no array. If writing to stdout fails, the file may contain only part of the array.
 
 The CLI hides library diagnostics and reports fatal errors on stderr. Direct C++ calls do not hide diagnostics.
 
@@ -145,7 +150,13 @@ int main() {
 }
 ```
 
-This high-level function returns `ProcessingResult`, with one `PageResult` per source page (`kept`, `tables`, and extraction `stats`), and does not publish output. `write_result` serializes the retained-page result to a caller-owned stream using the same table serializer as standalone export. Callers own flushing and checking the output stream. This replaces the previous `void`/stdout API; embedding callers must explicitly serialize if they want JSON. File-oriented functions retain their relative-path/output-directory rules. For application-owned images and structured results, use `text_layer_pdf::recognize_image` and `tables_to_json::extract_tables`; see [architecture and contracts](2_architecture.md). These headers expose implementation helpers as well as entry points; there is no separate stable binary ABI promised here.
+`process_pdf` returns a `ProcessingResult` with one `PageResult` per source page. Each entry contains `kept`, `tables`, and extraction `stats`. Unlike the old `void` API, this function does not print JSON.
+
+To export the retained pages, call `write_result`, then flush the stream and check for errors. `write_result` uses the same JSON serializer as `tables_to_json`.
+
+File-based functions follow the CLI rules for relative paths and output directories. If your application already has page images in memory, use `text_layer_pdf::recognize_image` and `tables_to_json::extract_tables`. See [architecture and contracts](2_architecture.md).
+
+The headers expose internal helpers as well as entry points. The project does not guarantee a stable binary ABI.
 
 ## Code style checks
 
