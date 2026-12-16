@@ -21,7 +21,7 @@ On the target Debian/Ubuntu system, install build dependencies:
 ```sh
 sudo apt-get update
 sudo apt-get install --no-install-recommends -y \
-  g++ cmake make pkg-config dpkg-dev \
+  g++ cmake make pkg-config dpkg-dev file libgtest-dev libgmock-dev \
   libopencv-dev libpoppler-cpp-dev libcairo2-dev nlohmann-json3-dev \
   libtesseract-dev libleptonica-dev tesseract-ocr-rus tesseract-ocr-eng \
   fonts-dejavu-core qpdf

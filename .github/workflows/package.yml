@@ -45,10 +45,15 @@ jobs:
         run: |
           apt-get update
           apt-get install --no-install-recommends -y \
-            ca-certificates git g++ cmake make pkg-config dpkg-dev libgtest-dev libgmock-dev \
+            ca-certificates git g++ cmake make pkg-config dpkg-dev file libgtest-dev libgmock-dev \
             libopencv-dev libpoppler-cpp-dev libcairo2-dev nlohmann-json3-dev \
             libtesseract-dev libleptonica-dev tesseract-ocr-rus tesseract-ocr-eng \
             fonts-dejavu-core qpdf
+      - name: Check packaging tools
+        run: |
+          for tool in cpack file dpkg-deb dpkg-shlibdeps; do
+            command -v "$tool" || { printf 'Missing packaging tool: %s\n' "$tool" >&2; exit 1; }
+          done
       - uses: actions/checkout@v5
       - name: Build and test
         run: |
