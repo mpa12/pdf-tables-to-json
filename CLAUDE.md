@@ -45,8 +45,12 @@ Tests use GoogleTest and GoogleMock, linked only when `BUILD_TESTING` is enabled
 
 The two real-PDF regression tests use `GTEST_SKIP()` unless configured with `-DTABLES_REGRESSION_PDF=/absolute/path/original.pdf` and/or `-DTABLES_REGRESSION_V2_PDF=/absolute/path/v2.pdf`. These require specific text-layer documents, not arbitrary PDFs; see `tests/regression/README.md`. `documents/` and `output/` are ignored local data.
 
+### Required C++ formatting check
+
+After adding, editing, or renaming C++ sources, headers, or tests, **run the formatting check before building and after the last edit**. Use a Docker container with CMake and clang-format 14. Fix any formatting errors in the files you changed, then rerun the check. If you cannot run it or it still fails, report that explicitly. A successful build or test run does not replace this check.
+
 ```bash
-# C++ formatting check: requires clang-format 14, no configured build needed.
+# Check formatting from the repository root. No configured build is needed.
 cmake -P cmake/Format.cmake
 
 # Apply formatting explicitly.

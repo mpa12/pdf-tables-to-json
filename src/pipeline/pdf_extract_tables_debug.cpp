@@ -36,9 +36,9 @@ void process_pdf_debug(const fs::path& input, const fs::path& binaries) {
                                      output.string());
         }
     }
-    for (const auto* program : {"pdf_enhance_contrast", "pdf_denoise", "pdf_deskew",
-                                "pdf_filter_table_pages", "pdf_add_text_layer",
-                                "pdf_extract_tables_from_text_layer"}) {
+    for (const auto* program :
+         {"pdf_enhance_contrast", "pdf_denoise", "pdf_deskew", "pdf_filter_table_pages",
+          "pdf_add_text_layer", "pdf_extract_tables_from_text_layer"}) {
         if (access((binaries / program).c_str(), X_OK) != 0) {
             throw std::runtime_error("Executable is unavailable: " + (binaries / program).string());
         }

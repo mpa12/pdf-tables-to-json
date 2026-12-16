@@ -187,11 +187,11 @@ Json execute(const Json& request, const std::string& op) {
             response["data"] = read_json(result, "processing_error");
         }
     } else {
-        result = op == "pdf_extract_tables" ? workspace / "result.json"
-                                            : workspace / "output" / directories.at(op) /
-                                                  (op == "pdf_extract_tables_from_text_layer"
-                                                       ? "document.json"
-                                                       : filename);
+        result =
+            op == "pdf_extract_tables"
+                ? workspace / "result.json"
+                : workspace / "output" / directories.at(op) /
+                      (op == "pdf_extract_tables_from_text_layer" ? "document.json" : filename);
         if (op == "pdf_filter_table_pages") {
             response["hasTables"] = fs::is_regular_file(result);
             if (!response["hasTables"].get<bool>()) result.clear();

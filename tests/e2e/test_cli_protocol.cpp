@@ -120,9 +120,8 @@ TEST_P(CliProtocolOperation, BlankInputAndRequestValidation) {
 INSTANTIATE_TEST_SUITE_P(AllTools, CliProtocolOperation,
                          testing::Values("pdf_enhance_contrast", "pdf_denoise", "pdf_deskew",
                                          "pdf_highlight_lines", "pdf_filter_table_pages",
-                                         "pdf_add_text_layer",
-                                         "pdf_extract_tables_from_text_layer", "pdf_extract_tables",
-                                         "pdf_extract_tables_debug"));
+                                         "pdf_add_text_layer", "pdf_extract_tables_from_text_layer",
+                                         "pdf_extract_tables", "pdf_extract_tables_debug"));
 
 TEST_F(CliProtocol, RejectsInvalidWorkers) {
     for (const auto& value : std::vector<Json>{0, 33, true, "2", 1.5}) {
