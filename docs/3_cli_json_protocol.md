@@ -6,7 +6,7 @@ Use the JSON protocol to call the tools from another program. You won’t need t
 
 All nine tools accept `binary --request-json /absolute/request.json`. You can still use positional arguments directly.
 
-Protocol mode runs the positional command in a child process. The caller’s working directory stays the same. This requires Linux `/proc/self/exe`. Keep the debug tools next to `process_pdf_debug`.
+Protocol mode runs the positional command in a child process. The caller’s working directory stays the same. This requires Linux `/proc/self/exe`. Keep the debug tools next to `pdf_extract_tables_debug`.
 
 ## Request
 
@@ -32,11 +32,11 @@ The adapter creates `.cli-protocol` atomically to prevent reuse. It copies the P
 
 | Binary | Allowed options (defaults) |
 | --- | --- |
-| `process_pdf` | `workers`: integer 1–32 (2) |
-| `contrast_pdf` | `threshold`: integer 0–255 (180) |
-| `denoise_pdf` | `maxArea`: integer 1–1000 (4), `threshold`: integer 1–255 (245) |
-| `text_layer_pdf` | `languages`: nonempty identifiers joined with `+` (`rus+eng`), e.g. `eng`, `rus+eng` |
-| `rotate_pdf`, `red_lines_pdf`, `detect_tables_pdf`, `tables_to_json`, `process_pdf_debug` | none |
+| `pdf_extract_tables` | `workers`: integer 1–32 (2) |
+| `pdf_enhance_contrast` | `threshold`: integer 0–255 (180) |
+| `pdf_denoise` | `maxArea`: integer 1–1000 (4), `threshold`: integer 1–255 (245) |
+| `pdf_add_text_layer` | `languages`: nonempty identifiers joined with `+` (`rus+eng`), e.g. `eng`, `rus+eng` |
+| `pdf_deskew`, `pdf_highlight_lines`, `pdf_filter_table_pages`, `pdf_extract_tables_from_text_layer`, `pdf_extract_tables_debug` | none |
 
 Language identifiers contain ASCII letters, digits and underscore. Language availability is checked by the existing OCR stage. Debug uses existing stage defaults, not configurable options.
 
@@ -45,16 +45,16 @@ Language identifiers contain ASCII letters, digits and underscore. Language avai
 Save a request like the example above as an absolute-path JSON file, substituting your actual paths. Create a fresh private workspace first; the adapter does not create its root. For a PDF transform:
 
 ```sh
-./build/bin/rotate_pdf --request-json /absolute/request.json
+./build/bin/pdf_deskew --request-json /absolute/request.json
 ```
 
-For `process_pdf`, use the same request fields but omit `output` or give it a JSON destination such as `/absolute/tables.json`; `options` may contain `{"workers": 2}`. The executable selects the operation, not a request field. Paths containing spaces are JSON strings and should be shell-quoted when passed as the request filename.
+For `pdf_extract_tables`, use the same request fields but omit `output` or give it a JSON destination such as `/absolute/tables.json`; `options` may contain `{"workers": 2}`. The executable selects the operation, not a request field. Paths containing spaces are JSON strings and should be shell-quoted when passed as the request filename.
 
-Unlike the positional command, `process_pdf` in protocol mode saves both the input copy and the result array. Use a new workspace for every retry. Separate workspaces prevent filename conflicts but provide no sandbox or timeout. Your program must limit resource use and clean up files.
+Unlike the positional command, `pdf_extract_tables` in protocol mode saves both the input copy and the result array. Use a new workspace for every retry. Separate workspaces prevent filename conflicts but provide no sandbox or timeout. Your program must limit resource use and clean up files.
 
 ## Response
 
-On success, the tool exits with code 0. It writes one JSON document and a newline to stdout, with no progress messages. Worker diagnostics go to stderr. The underlying `process_pdf` command still suppresses library diagnostics.
+On success, the tool exits with code 0. It writes one JSON document and a newline to stdout, with no progress messages. Worker diagnostics go to stderr. The underlying `pdf_extract_tables` command still suppresses library diagnostics.
 
 ```json
 {"protocolVersion":1,"status":"ok","artifacts":{"output":"/absolute/result.pdf"}}
@@ -64,11 +64,11 @@ PDF transforms omit `data`. `artifacts.output` points to the PDF they create.
 
 **What `hasTables` means.** Detection and debug mode report whether the detector kept any pages. Extraction and export report whether the JSON array contains tables. A page can pass detection but yield no cells.
 
-- `detect_tables_pdf` succeeds when no pages match. It responds with `artifacts: {}`, `hasTables: false`, and no `data` field. No requested output is created in this case.
-- `process_pdf` and `tables_to_json` return the decoded table array as `data` and `hasTables` based on whether that array is nonempty. `artifacts.output` is the corresponding JSON file. `process_pdf`'s legacy stdout array is captured to `workspace/result.json`, not discarded or treated as diagnostics.
-- `process_pdf_debug` returns existing stage artifacts named `contrast`, `denoise`, `rotated`, `detected`, `textLayer`, `json`. It returns `hasTables` based on detected PDF existence and decoded table `data` when JSON was generated; otherwise `data` is `[]`. A no-tables result normally has only the first three artifacts.
+- `pdf_filter_table_pages` succeeds when no pages match. It responds with `artifacts: {}`, `hasTables: false`, and no `data` field. No requested output is created in this case.
+- `pdf_extract_tables` and `pdf_extract_tables_from_text_layer` return the decoded table array as `data` and `hasTables` based on whether that array is nonempty. `artifacts.output` is the corresponding JSON file. `pdf_extract_tables`'s legacy stdout array is captured to `workspace/result.json`, not discarded or treated as diagnostics.
+- `pdf_extract_tables_debug` returns existing stage artifacts named `contrast`, `denoise`, `rotated`, `detected`, `textLayer`, `json`. It returns `hasTables` based on detected PDF existence and decoded table `data` when JSON was generated; otherwise `data` is `[]`. A no-tables result normally has only the first three artifacts.
 
-**Where files go.** `artifacts` lists absolute paths. If you set `output`, the adapter copies the main result there and reports the new path. Other files stay in the workspace. For `process_pdf` and `tables_to_json`, the main result is the JSON array. For `process_pdf_debug`, it is the final JSON file (`artifacts.json`). If the detector keeps no pages, debug mode creates no file at `output`.
+**Where files go.** `artifacts` lists absolute paths. If you set `output`, the adapter copies the main result there and reports the new path. Other files stay in the workspace. For `pdf_extract_tables` and `pdf_extract_tables_from_text_layer`, the main result is the JSON array. For `pdf_extract_tables_debug`, it is the final JSON file (`artifacts.json`). If the detector keeps no pages, debug mode creates no file at `output`.
 
 **How to choose `output`.** Create the parent directory first. Choose an unused filename on a filesystem that supports hard links. The adapter rejects existing entries, including symlinks, before processing.
 

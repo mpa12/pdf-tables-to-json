@@ -32,8 +32,8 @@ ctest --test-dir build --output-on-failure
 (cd build && cpack -G DEB)
 ```
 
-The resulting package is `build/packages/pdf-tables-to-json_0.1.0_amd64.deb`
-when building version 0.1.0 on amd64. CPack detects the Debian architecture;
+The resulting package is `build/packages/pdf-tables-to-json_0.4.0_amd64.deb`
+when building version 0.4.0 on amd64. CPack detects the Debian architecture;
 update the version in the root `project(... VERSION ...)` before each release.
 A Git tag does not override this version.
 
@@ -44,14 +44,14 @@ than only `dpkg -i`, resolves these dependencies from configured repositories.
 
 ## Install
 
-Run `apt` from the directory that contains the `.deb` file. Replace `0.1.0` with the version you built. To test the installation, run `process_pdf` from a directory that contains `documents/input.pdf`.
+Run `apt` from the directory that contains the `.deb` file. Replace `0.4.0` with the version you built. To test the installation, run `pdf_extract_tables` from a directory that contains `documents/input.pdf`.
 
 ```sh
-sudo apt install ./pdf-tables-to-json_0.1.0_amd64.deb
+sudo apt install ./pdf-tables-to-json_0.4.0_amd64.deb
 ```
 
 ```sh
-process_pdf documents/input.pdf
+pdf_extract_tables documents/input.pdf
 ```
 
 Install a newer package using the same `apt install ./...deb` command to update.
@@ -91,13 +91,13 @@ check installation and PDF processing on clean installations of both distributio
 To distribute a version:
 
 1. Update `PROJECT_VERSION` in `CMakeLists.txt` and commit the release changes.
-2. Create and push a matching tag, for example `v0.1.0`.
+2. Create and push a matching tag, for example `v0.4.0`.
 3. Download and unpack both workflow artifacts from GitHub Actions.
 4. Create a GitHub Release for that tag and attach all four files listed above
    as separate assets without renaming them. Do not attach only the ZIP files.
 5. State both supported distributions and the amd64 architecture in the release
    description. Mark the intended stable release as latest so the
-   [README installer](../README.md#native-utilities) can download the matching pair.
+   [README installer](../README.md#install-the-cli) can download the matching pair.
 
 For a pinned version, use `releases/download/<tag>` instead of
 `releases/latest/download` for both downloads, choosing a tag that contains the

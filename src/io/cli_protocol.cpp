@@ -110,10 +110,10 @@ Json execute(const Json& request, const std::string& op) {
     const Json options = request.value("options", Json::object());
     require(options.is_object(), "options must be an object.");
     std::set<std::string> allowed;
-    if (op == "process_pdf") allowed = {"workers"};
-    if (op == "contrast_pdf") allowed = {"threshold"};
-    if (op == "denoise_pdf") allowed = {"maxArea", "threshold"};
-    if (op == "text_layer_pdf") allowed = {"languages"};
+    if (op == "pdf_extract_tables") allowed = {"workers"};
+    if (op == "pdf_enhance_contrast") allowed = {"threshold"};
+    if (op == "pdf_denoise") allowed = {"maxArea", "threshold"};
+    if (op == "pdf_add_text_layer") allowed = {"languages"};
     for (const auto& item : options.items()) {
         require(allowed.count(item.key()), "Unknown option for " + op + ": " + item.key());
         if (item.key() == "languages") {
@@ -122,7 +122,7 @@ Json execute(const Json& request, const std::string& op) {
                                      std::regex("[A-Za-z0-9_]+(\\+[A-Za-z0-9_]+)*")),
                     "languages must contain language identifiers separated by '+'.");
         } else {
-            const int minimum = item.key() == "threshold" && op == "contrast_pdf" ? 0 : 1;
+            const int minimum = item.key() == "threshold" && op == "pdf_enhance_contrast" ? 0 : 1;
             const int maximum = item.key() == "workers" ? 32 : item.key() == "maxArea" ? 1000 : 255;
             require(item.value().is_number_integer() && item.value() >= minimum &&
                         item.value() <= maximum,
@@ -147,26 +147,28 @@ Json execute(const Json& request, const std::string& op) {
     const fs::path staged = fs::path("input") / filename;
     fs::copy_file(input, workspace / staged);
     std::vector<std::string> arguments{staged.string()};
-    if (op == "process_pdf") arguments.push_back(std::to_string(options.value("workers", 2)));
-    if (op == "contrast_pdf") arguments.push_back(std::to_string(options.value("threshold", 180)));
-    if (op == "denoise_pdf") {
+    if (op == "pdf_extract_tables")
+        arguments.push_back(std::to_string(options.value("workers", 2)));
+    if (op == "pdf_enhance_contrast")
+        arguments.push_back(std::to_string(options.value("threshold", 180)));
+    if (op == "pdf_denoise") {
         arguments.push_back(std::to_string(options.value("maxArea", 4)));
         arguments.push_back(std::to_string(options.value("threshold", 245)));
     }
-    if (op == "text_layer_pdf")
+    if (op == "pdf_add_text_layer")
         arguments.push_back(options.value("languages", std::string("rus+eng")));
-    run_legacy(fs::canonical("/proc/self/exe"), workspace, arguments, op == "process_pdf");
+    run_legacy(fs::canonical("/proc/self/exe"), workspace, arguments, op == "pdf_extract_tables");
     Json response{{"protocolVersion", 1}, {"status", "ok"}, {"artifacts", Json::object()}};
     const std::map<std::string, std::string> directories{
-        {"contrast_pdf", "contrast_docs"},
-        {"denoise_pdf", "denoise_docs"},
-        {"rotate_pdf", "rotated_docs"},
-        {"red_lines_pdf", "red_lines"},
-        {"detect_tables_pdf", "detect_tables_docs"},
-        {"text_layer_pdf", "text_layer_docs"},
-        {"tables_to_json", "json_docs"}};
+        {"pdf_enhance_contrast", "contrast_docs"},
+        {"pdf_denoise", "denoise_docs"},
+        {"pdf_deskew", "rotated_docs"},
+        {"pdf_highlight_lines", "red_lines"},
+        {"pdf_filter_table_pages", "detect_tables_docs"},
+        {"pdf_add_text_layer", "text_layer_docs"},
+        {"pdf_extract_tables_from_text_layer", "json_docs"}};
     fs::path result;
-    if (op == "process_pdf_debug") {
+    if (op == "pdf_extract_tables_debug") {
         response["data"] = Json::array();
         for (const auto& stage :
              std::vector<std::pair<std::string, std::string>>{{"contrast", "contrast_docs"},
@@ -185,10 +187,12 @@ Json execute(const Json& request, const std::string& op) {
             response["data"] = read_json(result, "processing_error");
         }
     } else {
-        result = op == "process_pdf" ? workspace / "result.json"
-                                     : workspace / "output" / directories.at(op) /
-                                           (op == "tables_to_json" ? "document.json" : filename);
-        if (op == "detect_tables_pdf") {
+        result = op == "pdf_extract_tables" ? workspace / "result.json"
+                                            : workspace / "output" / directories.at(op) /
+                                                  (op == "pdf_extract_tables_from_text_layer"
+                                                       ? "document.json"
+                                                       : filename);
+        if (op == "pdf_filter_table_pages") {
             response["hasTables"] = fs::is_regular_file(result);
             if (!response["hasTables"].get<bool>()) result.clear();
         }
@@ -196,7 +200,7 @@ Json execute(const Json& request, const std::string& op) {
             if (!fs::is_regular_file(result))
                 throw Failure("processing_error", "Expected output is missing.");
             response["artifacts"]["output"] = result.string();
-            if (op == "process_pdf" || op == "tables_to_json") {
+            if (op == "pdf_extract_tables" || op == "pdf_extract_tables_from_text_layer") {
                 response["data"] = read_json(result, "processing_error");
                 if (!response["data"].is_array())
                     throw Failure("processing_error", "Expected an output array.");
@@ -206,7 +210,8 @@ Json execute(const Json& request, const std::string& op) {
     }
     if (!output.empty() && !result.empty()) {
         publish(result, output);
-        response["artifacts"][op == "process_pdf_debug" ? "json" : "output"] = output.string();
+        response["artifacts"][op == "pdf_extract_tables_debug" ? "json" : "output"] =
+            output.string();
     }
     return response;
 }

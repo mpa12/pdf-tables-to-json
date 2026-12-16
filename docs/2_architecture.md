@@ -64,12 +64,12 @@ Useful interfaces:
 
 | Header | Entry points / results |
 |---|---|
-| [`pdf/contrast_pdf.h`](../src/pdf/contrast_pdf.h) | `remove_low_contrast(image, threshold)` → binary image |
-| [`pdf/denoise_pdf.h`](../src/pdf/denoise_pdf.h) | `remove_noise(image, max_area, threshold)` → cleaned BGR image |
-| [`pdf/rotate_pdf.h`](../src/pdf/rotate_pdf.h) | `find_alignment(image)` → optional angle; `rotate_image(image, angle)` |
-| [`tables/detect_tables_pdf.h`](../src/tables/detect_tables_pdf.h) | `has_table(image)` → boolean |
-| [`ocr/text_layer_pdf.h`](../src/ocr/text_layer_pdf.h) | `recognize_image(bgr, ocr, image_dpi = 300)` → `vector<Word>` |
-| [`tables/tables_to_json.h`](../src/tables/tables_to_json.h) | `extract_tables(words, image, dpi = 300)` → `vector<Table>`; `extract_page(page)` |
+| [`pdf/pdf_enhance_contrast.h`](../src/pdf/pdf_enhance_contrast.h) | `remove_low_contrast(image, threshold)` → binary image |
+| [`pdf/pdf_denoise.h`](../src/pdf/pdf_denoise.h) | `remove_noise(image, max_area, threshold)` → cleaned BGR image |
+| [`pdf/pdf_deskew.h`](../src/pdf/pdf_deskew.h) | `find_alignment(image)` → optional angle; `rotate_image(image, angle)` |
+| [`tables/pdf_filter_table_pages.h`](../src/tables/pdf_filter_table_pages.h) | `has_table(image)` → boolean |
+| [`ocr/pdf_add_text_layer.h`](../src/ocr/pdf_add_text_layer.h) | `recognize_image(bgr, ocr, image_dpi = 300)` → `vector<Word>` |
+| [`tables/pdf_extract_tables_from_text_layer.h`](../src/tables/pdf_extract_tables_from_text_layer.h) | `extract_tables(words, image, dpi = 300)` → `vector<Table>`; `extract_page(page)` |
 
 For `recognize_image`, the caller supplies an initialized OCR engine and must not use it concurrently. The function validates a nonempty two-dimensional BGR image and positive DPI, leaves the input unchanged, clears recognition results, and restores page-segmentation mode. It returns outside text first, then cell words; callers should use coordinates, not vector order, to reconstruct layout.
 

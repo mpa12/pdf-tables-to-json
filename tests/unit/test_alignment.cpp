@@ -1,5 +1,5 @@
 #include <gtest/gtest.h>
-#include "pdf/rotate_pdf.h"
+#include "pdf/pdf_deskew.h"
 using namespace parsing::rotate_pdf;
 
 TEST(Alignment, SkipsBlankPages) {

@@ -1,5 +1,5 @@
 #include <gtest/gtest.h>
-#include "tables/tables_to_json.h"
+#include "tables/pdf_extract_tables_from_text_layer.h"
 using namespace parsing::tables_to_json;
 #include <sstream>
 #include <nlohmann/json.hpp>

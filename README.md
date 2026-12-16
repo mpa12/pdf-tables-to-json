@@ -6,20 +6,20 @@ For PHP or Laravel, see the [PHP client](https://github.com/mpa12/pdf-tables-to-
 
 ## Extract tables
 
-After [installing the CLI](#install-the-cli), pass `process_pdf` a relative path to your PDF.
+After [installing the CLI](#install-the-cli), pass `pdf_extract_tables` a relative path to your PDF.
 
-**Use a new output filename.** If `result.json` exists, the shell clears it before `process_pdf` starts.
+**Use a new output filename.** If `result.json` exists, the shell clears it before `pdf_extract_tables` starts.
 
 ```bash
-process_pdf documents/input.pdf > result.json
+pdf_extract_tables documents/input.pdf > result.json
 ```
 
-Check the exit status before reading `result.json`. In Bash, run `printf '%s\n' "$?"` immediately after `process_pdf`.
+Check the exit status before reading `result.json`. In Bash, run `printf '%s\n' "$?"` immediately after `pdf_extract_tables`.
 
 - **Exit code `0`:** The command succeeded. `result.json` contains a JSON array. An empty array (`[]`) means the tool exported no tables.
-- **Nonzero exit code:** The command failed. `process_pdf` wrote no JSON, but the shell may have left an empty file.
+- **Nonzero exit code:** The command failed. `pdf_extract_tables` wrote no JSON, but the shell may have left an empty file.
 
-`process_pdf` creates no intermediate files.
+`pdf_extract_tables` creates no intermediate files.
 
 <a id="native-utilities"></a>
 
@@ -84,4 +84,4 @@ On both distributions, `apt` installs the tools in `/usr/bin` and pulls in their
 - [Debian packages](docs/11_packaging.md)
 - [Contributing](docs/10_contributing.md)
 - [PHP/Laravel binding](https://github.com/mpa12/pdf-tables-to-json-php) · [CLI JSON protocol](docs/3_cli_json_protocol.md)
-- [Architecture and algorithms](docs/0_start_here.md) · [JSON output format](docs/9_table_export.md)
+- [Architecture and algorithms](docs/0_start_here.md) · [JSON output format](docs/9_pdf_extract_tables_from_text_layer.md)

@@ -1,5 +1,5 @@
 #include <gtest/gtest.h>
-#include "pdf/contrast_pdf.h"
+#include "pdf/pdf_enhance_contrast.h"
 using namespace parsing::contrast_pdf;
 
 TEST(Contrast, HonorsThresholdBoundaries) {

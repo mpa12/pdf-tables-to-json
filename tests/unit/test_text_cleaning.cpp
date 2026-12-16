@@ -1,5 +1,5 @@
 #include <gtest/gtest.h>
-#include "ocr/text_layer_pdf.h"
+#include "ocr/pdf_add_text_layer.h"
 using namespace parsing::text_layer_pdf;
 
 TEST(TextCleaning, ErasesBorderFringesWithoutChangingTextOrInputs) {

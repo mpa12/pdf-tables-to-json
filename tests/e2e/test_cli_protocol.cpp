@@ -92,15 +92,16 @@ class CliProtocolOperation : public CliProtocol, public testing::WithParamInterf
 TEST_P(CliProtocolOperation, BlankInputAndRequestValidation) {
     const std::string op = GetParam();
     auto req = request(pdf);
-    if (op == "text_layer_pdf") req["options"]["languages"] = "eng";
+    if (op == "pdf_add_text_layer") req["options"]["languages"] = "eng";
     Json response;
     ASSERT_NO_FATAL_FAILURE(invoke(op, req, "", response));
-    if (op == "process_pdf" || op == "tables_to_json") EXPECT_EQ(response["data"], Json::array());
-    if (op == "detect_tables_pdf") {
+    if (op == "pdf_extract_tables" || op == "pdf_extract_tables_from_text_layer")
+        EXPECT_EQ(response["data"], Json::array());
+    if (op == "pdf_filter_table_pages") {
         EXPECT_EQ(response["hasTables"], false);
         EXPECT_TRUE(response["artifacts"].empty());
     }
-    if (op == "process_pdf_debug") {
+    if (op == "pdf_extract_tables_debug") {
         EXPECT_EQ(response["data"], Json::array());
         EXPECT_EQ(response["hasTables"], false);
         EXPECT_EQ(response["artifacts"].size(), 3U);
@@ -117,9 +118,11 @@ TEST_P(CliProtocolOperation, BlankInputAndRequestValidation) {
 }
 
 INSTANTIATE_TEST_SUITE_P(AllTools, CliProtocolOperation,
-                         testing::Values("contrast_pdf", "denoise_pdf", "rotate_pdf",
-                                         "red_lines_pdf", "detect_tables_pdf", "text_layer_pdf",
-                                         "tables_to_json", "process_pdf", "process_pdf_debug"));
+                         testing::Values("pdf_enhance_contrast", "pdf_denoise", "pdf_deskew",
+                                         "pdf_highlight_lines", "pdf_filter_table_pages",
+                                         "pdf_add_text_layer",
+                                         "pdf_extract_tables_from_text_layer", "pdf_extract_tables",
+                                         "pdf_extract_tables_debug"));
 
 TEST_F(CliProtocol, RejectsInvalidWorkers) {
     for (const auto& value : std::vector<Json>{0, 33, true, "2", 1.5}) {
@@ -127,7 +130,7 @@ TEST_F(CliProtocol, RejectsInvalidWorkers) {
         auto req = request(pdf);
         req["options"]["workers"] = value;
         Json response;
-        ASSERT_NO_FATAL_FAILURE(invoke("process_pdf", req, "invalid_request", response));
+        ASSERT_NO_FATAL_FAILURE(invoke("pdf_extract_tables", req, "invalid_request", response));
     }
 }
 
@@ -135,11 +138,11 @@ TEST_F(CliProtocol, FastAndDebugPreserveTableData) {
     const auto table_pdf = root / "table.pdf";
     ASSERT_NO_THROW(test_support::create_pdf_fixture(table_pdf, true));
     Json fast;
-    ASSERT_NO_FATAL_FAILURE(invoke("process_pdf", request(table_pdf), "", fast));
+    ASSERT_NO_FATAL_FAILURE(invoke("pdf_extract_tables", request(table_pdf), "", fast));
     const auto expected = Json::parse(R"([{"page": 1, "table": [["FIRST"]]}])");
     EXPECT_EQ(fast["data"], expected);
     Json debug;
-    ASSERT_NO_FATAL_FAILURE(invoke("process_pdf_debug", request(table_pdf), "", debug));
+    ASSERT_NO_FATAL_FAILURE(invoke("pdf_extract_tables_debug", request(table_pdf), "", debug));
     EXPECT_EQ(debug["hasTables"], true);
     EXPECT_EQ(debug["artifacts"].size(), 6U);
     EXPECT_EQ(debug["data"], expected);
@@ -149,27 +152,30 @@ TEST_F(CliProtocol, PublishesOutputWithoutOverwriting) {
     auto req = request(pdf);
     req["output"] = (root / "published.json").string();
     Json response;
-    ASSERT_NO_FATAL_FAILURE(invoke("tables_to_json", req, "", response));
+    ASSERT_NO_FATAL_FAILURE(invoke("pdf_extract_tables_from_text_layer", req, "", response));
     EXPECT_EQ(response["artifacts"]["output"], req["output"]);
     req = request(pdf);
     req["output"] = (root / "published.json").string();
-    ASSERT_NO_FATAL_FAILURE(invoke("tables_to_json", req, "output_exists", response));
+    ASSERT_NO_FATAL_FAILURE(
+        invoke("pdf_extract_tables_from_text_layer", req, "output_exists", response));
 }
 
 TEST_F(CliProtocol, ReportsProcessingError) {
     std::ofstream(root / "bad.pdf") << "not a PDF";
     Json response;
     ASSERT_NO_FATAL_FAILURE(
-        invoke("contrast_pdf", request(root / "bad.pdf"), "processing_error", response));
+        invoke("pdf_enhance_contrast", request(root / "bad.pdf"), "processing_error", response));
 }
 
 TEST_F(CliProtocol, RejectsRelativeInputAndArrayOptions) {
     auto req = request(pdf);
     req["input"] = "relative.json";
     Json response;
-    ASSERT_NO_FATAL_FAILURE(invoke("tables_to_json", req, "invalid_request", response));
+    ASSERT_NO_FATAL_FAILURE(
+        invoke("pdf_extract_tables_from_text_layer", req, "invalid_request", response));
     req = request(pdf);
     req["options"] = Json::array();
-    ASSERT_NO_FATAL_FAILURE(invoke("tables_to_json", req, "invalid_request", response));
+    ASSERT_NO_FATAL_FAILURE(
+        invoke("pdf_extract_tables_from_text_layer", req, "invalid_request", response));
 }
 } // namespace

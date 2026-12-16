@@ -1,4 +1,4 @@
-#include "tables/tables_to_json.h"
+#include "tables/pdf_extract_tables_from_text_layer.h"
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 

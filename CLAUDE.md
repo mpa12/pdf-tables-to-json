@@ -10,7 +10,7 @@ Run commands from the repository root unless noted otherwise. **Use Docker Compo
 
 ```bash
 LOCAL_UID=$(id -u) LOCAL_GID=$(id -g) docker compose up -d --build
-docker compose exec -T pdf-tools process_pdf documents/1.pdf 2
+docker compose exec -T pdf-tools pdf_extract_tables documents/1.pdf 2
 docker compose down
 
 # Build and run the native test suite using the same build stage as CI.
@@ -30,7 +30,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel 2
 ctest --test-dir build --output-on-failure
 
-# Build and run one test executable's cases (CTest names start with the tool prefix).
+# Build and run one test executable's cases (CTest names start with the test target name without `test_`).
 cmake --build build --target test_table_extraction --parallel 2
 ctest --test-dir build -R '^table_extraction\.' --output-on-failure
 
@@ -38,10 +38,10 @@ ctest --test-dir build -R '^table_extraction\.' --output-on-failure
 ctest --test-dir build -L unit --output-on-failure
 
 # Run the in-memory pipeline, optionally specifying 1–32 workers (default 2).
-./build/bin/process_pdf documents/1.pdf 2
+./build/bin/pdf_extract_tables documents/1.pdf 2
 ```
 
-Tests use GoogleTest and GoogleMock, linked only when `BUILD_TESTING` is enabled. `tests/CMakeLists.txt` registers individual cases through `gtest_discover_tests`; CTest names have the form `<tool>.<suite>.<case>`. Use GoogleTest assertions and GoogleMock matchers rather than custom assertion helpers; production dependencies need not be mocked. Unit tests exercise in-memory algorithms; integration tests cover PDF/IO/OCR; e2e tests cover pipelines and the JSON protocol. Tests link core libraries rather than including implementation `.cpp` files. Synthetic fixtures need no files from `documents/`. Debug/protocol tests depend on adjacent built CLI binaries.
+Tests use GoogleTest and GoogleMock, linked only when `BUILD_TESTING` is enabled. `tests/CMakeLists.txt` registers individual cases through `gtest_discover_tests`; CTest names have the form `<test_name>.<suite>.<case>`. Use GoogleTest assertions and GoogleMock matchers rather than custom assertion helpers; production dependencies need not be mocked. Unit tests exercise in-memory algorithms; integration tests cover PDF/IO/OCR; e2e tests cover pipelines and the JSON protocol. Tests link core libraries rather than including implementation `.cpp` files. Synthetic fixtures need no files from `documents/`. Debug/protocol tests depend on adjacent built CLI binaries.
 
 The two real-PDF regression tests use `GTEST_SKIP()` unless configured with `-DTABLES_REGRESSION_PDF=/absolute/path/original.pdf` and/or `-DTABLES_REGRESSION_V2_PDF=/absolute/path/v2.pdf`. These require specific text-layer documents, not arbitrary PDFs; see `tests/regression/README.md`. `documents/` and `output/` are ignored local data.
 
@@ -57,14 +57,14 @@ C++ formatting is defined by `.clang-format`; configured builds also expose `lin
 
 ### CI and packaging
 
-CI uses the Docker build stage for native tests and separately checks C++ formatting. Debian packaging uses `(cd build && cpack -G DEB)` after a native build, requires `dpkg-dev`, and writes to `build/packages/`; see `docs/11_packaging.md` for the Ubuntu 24.04 amd64 target.
+CI uses the Docker build stage for native tests and separately checks C++ formatting. Debian packaging uses `(cd build && cpack -G DEB)` after a native build, requires `dpkg-dev`, and writes to `build/packages/`; see `docs/11_packaging.md` for the Debian 12 and Ubuntu 24.04 amd64 targets.
 
 ## Architecture
 
-The library extracts tables from PDFs. Nine CLI tools call the library. The PHP client is maintained in a [separate repository](https://github.com/mpa12/pdf-tables-to-json-php). `CMakeLists.txt` creates a `<tool>_core` library and an executable for each tool; shared libraries provide line detection, raster writing, IO, and the CLI protocol. Keep algorithms in `src/`, not `apps/`, which handles arguments, protocol dispatch, and exit/error behavior.
+The library extracts tables from PDFs. Nine CLI tools call the library. The PHP client is maintained in a [separate repository](https://github.com/mpa12/pdf-tables-to-json-php). `CMakeLists.txt` maps each CLI command to a separate module name (for example, `pdf_extract_tables` links `process_pdf_core`); shared libraries provide line detection, raster writing, IO, and the CLI protocol. Keep algorithms in `src/`, not `apps/`, which handles arguments, protocol dispatch, and exit/error behavior.
 
-- **Fast path — `src/pipeline/process_pdf.cpp`:** render each page once at 300 DPI → threshold → convert grayscale back to BGR → denoise → deskew → select table pages → OCR → reconstruct cells/export JSON. It calls core functions directly, keeps intermediate images in memory, and does not create a searchable PDF or launch stage executables.
-- **Debug path — `src/pipeline/process_pdf_debug.cpp`:** invokes six sibling executables for contrast, denoise, rotation, table detection, text layering, and export. It preserves intermediate PDFs, preflights output conflicts, and stops before OCR/export when no pages are selected. Re-rendering and PDF text-layer extraction mean its results need not exactly match the fast path. Previously published stages remain after later failures.
+- **Fast path — `src/pipeline/pdf_extract_tables.cpp`:** render each page once at 300 DPI → threshold → convert grayscale back to BGR → denoise → deskew → select table pages → OCR → reconstruct cells/export JSON. It calls core functions directly, keeps intermediate images in memory, and does not create a searchable PDF or launch stage executables.
+- **Debug path — `src/pipeline/pdf_extract_tables_debug.cpp`:** invokes six sibling executables for contrast, denoise, rotation, table detection, text layering, and export. It preserves intermediate PDFs, preflights output conflicts, and stops before OCR/export when no pages are selected. Re-rendering and PDF text-layer extraction mean its results need not exactly match the fast path. Previously published stages remain after later failures.
 - **Processing layers:** `src/image/` owns pixel transforms and shared line geometry; `src/pdf/` handles PDF wrappers and Cairo raster output; `src/ocr/` recognizes text and builds text layers; `src/tables/` selects pages and reconstructs ruled cells; `src/io/` owns publication, shell-free subprocesses, and the machine protocol.
 
 ### Contracts to preserve
@@ -73,7 +73,7 @@ The library extracts tables from PDFs. Nine CLI tools call the library. The PHP 
 - JSON `page` is the **1-based retained-page index**, not the original PDF page number. Page selection does not guarantee exportable cells. The fast CLI emits `[]` for no tables and emits no JSON on failure.
 - Images are normally `CV_8UC3` BGR, but contrast returns grayscale. Geometry masks use top-left pixel coordinates; OCR/export word boxes use top-left PDF points (`pixels * 72 / dpi`). Words and images must refer to the same transformed frame and DPI. Tesseract bounding boxes already include the recognition rectangle offset.
 - Shared `line_detection::detect/rasterize` exposes centerlines and stroke thickness; rasterization is geometry-only, not ink recovery. Consumer-specific line erasure/repair belongs outside this shared contract.
-- Export reconstructs enclosed rectangular ruled cells, assigns each word to its greatest-overlap cell, and omits outside text. Tables may be ragged: there is no rectangular padding or rowspan/colspan metadata. Standalone `tables_to_json` reads existing PDF text; it does not perform OCR.
+- Export reconstructs enclosed rectangular ruled cells, assigns each word to its greatest-overlap cell, and omits outside text. Tables may be ragged: there is no rectangular padding or rowspan/colspan metadata. Standalone `pdf_extract_tables_from_text_layer` reads existing PDF text; it does not perform OCR.
 - Legacy positional CLIs require relative input paths; outputs are relative to the process working directory. File publication is no-overwrite, using hard links, including protection against existing symlink entries. Debug helpers are resolved beside the executable, not through PATH. The fast path does not use or check `output/`.
 
 ## JSON protocol
@@ -84,4 +84,4 @@ Every executable supports the version-1 JSON adapter in `src/io/cli_protocol.cpp
 
 When adding options or operations, update more than the CLI adapter. Update positional parsing, core validation, allowed protocol options, argument mapping, output files and response fields together. Update affected clients in their own repositories.
 
-For details, start with `docs/0_start_here.md` and `docs/2_architecture.md`; protocol contracts are in `docs/3_cli_json_protocol.md`, OCR in `docs/8_ocr_and_text_layers.md`, cell reconstruction in `docs/9_table_export.md`.
+For details, start with `docs/0_start_here.md` and `docs/2_architecture.md`; protocol contracts are in `docs/3_cli_json_protocol.md`, OCR in `docs/8_pdf_add_text_layer.md`, cell reconstruction in `docs/9_pdf_extract_tables_from_text_layer.md`.

@@ -1,5 +1,5 @@
 #include <gtest/gtest.h>
-#include "tables/detect_tables_pdf.h"
+#include "tables/pdf_filter_table_pages.h"
 using namespace parsing::detect_tables_pdf;
 
 TEST(TableDetection, RejectsBlankPages) {

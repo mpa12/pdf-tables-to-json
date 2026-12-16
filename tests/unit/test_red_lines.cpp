@@ -1,5 +1,5 @@
 #include <gtest/gtest.h>
-#include "pdf/red_lines_pdf.h"
+#include "pdf/pdf_highlight_lines.h"
 using namespace parsing::red_lines_pdf;
 
 TEST(RedLines, HighlightsOnlyLongRulesWithoutChangingSource) {

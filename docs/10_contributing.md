@@ -10,7 +10,7 @@ Save your PDF as `documents/input.pdf` before running the commands below. The fi
 
 ```bash
 LOCAL_UID=$(id -u) LOCAL_GID=$(id -g) docker compose up -d --build
-docker compose exec -T pdf-tools process_pdf documents/input.pdf
+docker compose exec -T pdf-tools pdf_extract_tables documents/input.pdf
 docker compose down
 ```
 

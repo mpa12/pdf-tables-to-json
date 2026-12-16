@@ -1,5 +1,5 @@
 #include <gtest/gtest.h>
-#include "pdf/denoise_pdf.h"
+#include "pdf/pdf_denoise.h"
 using namespace parsing::denoise_pdf;
 
 TEST(Denoise, RemovesSmallComponentsWithoutChangingSource) {
