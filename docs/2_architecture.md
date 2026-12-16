@@ -18,7 +18,7 @@ CLI entry points do not own image algorithms. Tests include headers and link the
 
 ## Fast pipeline
 
-`parsing::process_pdf::process_pdf(input, workers)` opens one PDF, allocates a result slot per source page, and launches up to `min(workers, page_count)` tasks. Each task claims a page index atomically and executes:
+`parsing::process_pdf::process_pdf(input, workers)` opens the PDF and reserves one result per page. It starts up to `min(workers, page_count)` tasks. Each task atomically claims a page and follows these steps:
 
 1. Render once through Poppler at 300 DPI into an owned BGR image.
 2. Apply global contrast thresholding; convert the binary grayscale result back to BGR.
@@ -28,17 +28,21 @@ CLI entry points do not own image algorithms. Tests include headers and link the
 6. Initialize/reuse a worker-local Russian/English LSTM OCR engine and obtain words with coordinates.
 7. Detect/export cells using the image and OCR word boxes.
 
-Access to the shared Poppler document is serialized by a mutex. Pixel processing and recognition can run concurrently; an OCR engine is never shared between workers. Images are bounded by concurrent page work rather than total page count, but result tables remain in memory until final serialization. There is no hard memory limit: large rasters, OCR state, and high worker counts can consume substantial RAM.
+A mutex lets only one worker access the Poppler document at a time. Workers can process images and run OCR in parallel. Each has its own OCR engine.
 
-A worker failure sets a stop flag. All tasks are joined before propagating the exception; already-running work may finish. The core returns structured page results without publishing output. The CLI serializes them only after successful page processing, then flushes and checks stdout. Results are collected by source order, not completion order. Retained-page numbering advances even if a selected page ultimately yields no exportable cells.
+Only active pages need image buffers, but all tables stay in memory until the program writes JSON. There is no hard memory limit. Large images and many workers with separate OCR engines can use a lot of RAM.
+
+If a worker fails, it sets a stop flag. Work in progress may finish. The core waits for every task before passing the error to the caller.
+
+On success, the core returns page results in source order. The CLI then writes JSON, flushes stdout and checks for write errors. Every selected page counts toward `page`, even if it has no cells to export.
 
 ## Debug pipeline
 
-`process_pdf_debug(input, binaries)` invokes six file-oriented tools in sequence with their default options. Each stage reopens the preceding PDF. Preprocessing and detection write raster PDFs; OCR overlays invisible text; export reads that PDF text through Poppler. See the [stage list](1_build_and_usage.md).
+`process_pdf_debug(input, binaries)` runs six tools in order with default settings. Each reads the PDF from the previous step. Preprocessing and detection save pages as images in a PDF. OCR adds invisible text, and export reads it with Poppler. See the [stage list](1_build_and_usage.md).
 
 Helpers run through argument-vector subprocess APIs, not a shell. The CLI resolves the helper directory beside its own executable through `/proc/self/exe`. Stage output is kept for diagnosis, and a failed stage stops subsequent work. This path is not a transaction across all stages: already-published artifacts remain.
 
-The fast path instead passes pixels and words directly between libraries. It neither creates searchable PDFs nor invokes helper executables. Re-rendering and text-layer extraction differences mean debug and fast results need not be byte-for-byte identical.
+Fast mode passes images and words directly between libraries. It runs no helper programs and creates no searchable PDF. Debug mode renders pages again and reads text from a PDF layer, so the results can differ.
 
 ## Image, geometry, and text contracts
 
@@ -69,7 +73,9 @@ For `recognize_image`, the caller supplies an initialized OCR engine and must no
 
 ## File safety and integration
 
-File tools write temporary files beside their destination and publish using a hard link that refuses existing entries, including symlinks. `io::Temporary` provides best-effort, nonthrowing cleanup during normal unwinding. This prevents a partially written final file from being published; it is not crash-durable storage or cleanup after forced termination. The filesystem must support hard links.
+Each tool writes a temporary file next to the destination. Once the file is complete, the tool creates a hard link at the final path. This requires a filesystem that supports hard links. An existing file or symlink blocks the operation.
+
+`io::Temporary` tries to remove temporary files on normal exit or during exception handling. Cleanup never throws. This approach avoids exposing incomplete files but cannot guarantee data survives a crash or cleanup runs after a forced stop.
 
 Core file APIs throw exceptions. CLI adapters translate them into exit statuses. The fast CLI temporarily suppresses stderr; embedding applications calling the core directly do not get that wrapper behavior.
 

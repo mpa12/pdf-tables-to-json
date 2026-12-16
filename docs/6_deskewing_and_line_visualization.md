@@ -2,7 +2,7 @@
 
 [Start here](0_start_here.md) · [Architecture](2_architecture.md) · [Build guide](1_build_and_usage.md)
 
-`rotate_pdf` corrects overall page skew using long ruled strokes. `red_lines_pdf` visualizes shared detector geometry; it does not deskew or remove lines.
+`rotate_pdf` uses long lines to straighten a page. `red_lines_pdf` draws the detected lines in red without rotating the page or removing lines.
 
 ## Usage and API
 
@@ -11,7 +11,10 @@
 ./build/bin/red_lines_pdf input.pdf
 ```
 
-Outputs are respectively `output/rotated_docs/input.pdf` and `output/red_lines/input.pdf`. Each command accepts one relative input path and has no positional tuning options. Existing results are not overwritten. Use [protocol mode](3_cli_json_protocol.md) for absolute paths, isolated workspaces, and custom destinations.
+- `rotate_pdf` writes `output/rotated_docs/input.pdf`.
+- `red_lines_pdf` writes `output/red_lines/input.pdf`.
+
+Both commands take one relative input path and no other positional arguments. Neither overwrites files. Use [protocol mode](3_cli_json_protocol.md) for absolute paths, separate workspaces or custom destinations.
 
 Headers:
 
@@ -39,13 +42,13 @@ The PDF wrapper skips rotation when the absolute correction is at most 0.001°. 
 
 `red_lines_pdf` draws detector centerlines in red using their average thickness and the same 10% length policy. It does not expand the drawing to include all neighboring ink. Antialiased edges may remain visible, and short separators may not be highlighted.
 
-The result is a diagnostic for **long-line geometry**, not a complete table-cell mask: OCR and table export use a shorter 2% threshold. Deskewing additionally refits source strokes, so the visualization is not a drawing of its final vote set.
+The red lines show **long lines**, not every cell border. OCR and export also use shorter lines (2% threshold). The rotation tool fits the lines to the original strokes again, so it may use a different set of lines.
 
 ## Limitations and output behavior
 
 Both wrappers write raster PDFs at 300 DPI. Page order/count are retained, but text layers, vector content, and interactive features are not retained as such. Unrotated/unmarked pages are still rasterized. Deskewing increases page dimensions when the canvas expands; otherwise physical dimensions follow pixel rounding.
 
-This corrects a single overall skew, not perspective, curved pages, or 90°/180° text orientation. Long decorative edges and conflicting slopes can bias the chosen group. Pale, broken, curved, or noisy strokes may not qualify. There is no guaranteed angle when the source has no suitable rules.
+The tool corrects one tilt angle for the whole page. It cannot fix perspective, curved pages or text rotated by 90° or 180°. Decorative edges and lines at different angles can skew the result. If lines are too pale, broken, curved or noisy, the tool may miss them and choose an unreliable angle.
 
 Invalid or password-requiring PDFs, output conflicts, and rendering/writing failures are errors. Source files are unchanged. Large pages require several raster buffers even when processing sequentially.
 

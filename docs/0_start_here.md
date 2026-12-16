@@ -1,6 +1,6 @@
 # Developer documentation
 
-This library extracts ruled tables from PDFs using image preprocessing, geometric cell detection, and OCR. These guides describe the current interfaces and implementation, independently of any sample document. Example paths such as `input.pdf` and `tables.json` refer to files supplied by the caller; no repository PDF or JSON fixture is required.
+This library finds cells by their borders, reads the text with OCR and exports tables as JSON. Use your own files for paths like `input.pdf` and `tables.json`. You don’t need sample files from the repository.
 
 ## Contents
 
@@ -22,15 +22,17 @@ For PHP and Laravel integration, see the [PHP binding](https://github.com/mpa12/
 
 For development setup, tests, formatting, and pull requests, see the [contributor guide](10_contributing.md).
 
-Use `process_pdf` for end-to-end JSON extraction, `process_pdf_debug` for intermediate artifacts, and `tables_to_json` when the PDF already contains usable text. The debug path is diagnostic, not a byte-identical reference for fast-mode OCR.
+- To get JSON directly, run `process_pdf`.
+- To inspect the PDF after each stage, run `process_pdf_debug`. OCR results may differ from `process_pdf`.
+- If the PDF already has readable text, run `tables_to_json`.
 
 ## Shared conventions
 
 - Run build commands from the project root. Local executables are in `build/bin/`; installed and container executables can be invoked by name.
-- Positional CLI arguments use **relative input paths** and write under the current working directory. Protocol requests use **absolute paths** and a fresh workspace.
-- Standalone file outputs are not overwritten. Different inputs with the same filename can collide; use separate working directories or protocol workspaces.
-- Raster preprocessing is destructive to PDF structure: text layers, vector objects, and interactive features are not retained as such. Keep the source PDF.
+- With positional arguments, use **relative input paths**. Tools write files under the working directory. For protocol requests, use **absolute paths** and a new workspace.
+- Tools never overwrite output files. If two inputs share a filename, use separate working directories or workspaces.
+- Keep the original PDF. Converting pages to images removes text layers, vector data and interactive features.
 - Empty detection is normally a successful result, not a processing error. Check the operation-specific output contract.
-- Algorithms target visible ruled tables, not arbitrary document layout. Borderless tables, damaged borders, OCR mistakes, and merged cells require application-level validation.
+- The tools need visible table borders. Check the results for missing or damaged borders, merged cells and OCR errors.
 
 See the [project overview](../README.md) for a shorter introduction. Detailed commands and test groups are maintained in the [build guide](1_build_and_usage.md).

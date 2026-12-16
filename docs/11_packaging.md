@@ -1,15 +1,14 @@
 # Debian package
 
-The native package is named `pdf-tables-to-json`. It installs the native CLI tools
-in `/usr/bin` and the README in `/usr/share/doc/pdf-tables-to-json`. The separate
-[PHP binding](https://github.com/mpa12/pdf-tables-to-json-php) is not included.
+The `pdf-tables-to-json` package installs the CLI tools in `/usr/bin` and the README in `/usr/share/doc/pdf-tables-to-json`.
+It does not include the
+[PHP binding](https://github.com/mpa12/pdf-tables-to-json-php).
 
 ## Supported build environment
 
-The packaging workflow builds on **Ubuntu 24.04, amd64**, without Docker.
-Treat that as the initial package target, not as a portable package for every
-Debian or Ubuntu release. To target Debian 12, build and test separately on
-Debian 12: its shared-library package names and versions differ.
+The workflow builds the package on **Ubuntu 24.04, amd64** without Docker.
+Other Debian and Ubuntu releases may use different library names and versions.
+For Debian 12, build and test the package on Debian 12.
 
 The package uses the distribution's Russian and English Tesseract models.
 They may produce different OCR results from the pinned `tessdata_best` models

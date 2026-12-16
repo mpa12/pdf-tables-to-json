@@ -1,20 +1,33 @@
-# Тесты
+# Tests
 
-- `unit/` — алгоритмы на изображениях, таблицах и JSON в памяти. Без файлового IO, OCR и запуска процессов. Библиотеки ядра пока транзитивно линкуют PDF/OCR-зависимости даже для этих тестов.
-- `integration/` — файловый IO, PDF-преобразования, объединение текстовых слоёв и OCR.
-- `e2e/` — полный pipeline и публичный CLI-протокол.
-- `regression/` — проверки конкретных внешних PDF; требования к fixtures описаны в локальном README.
-- `support/` — общая тестовая инфраструктура, без самостоятельных тестов.
+- `unit/` tests algorithms on images, tables and JSON in memory. These tests don’t read files, run OCR or start other processes. They still link to PDF and OCR libraries through the core libraries.
+- `integration/` tests file operations, PDF conversion, text layer merging and OCR.
+- `e2e/` tests the full PDF-to-JSON pipeline and the CLI protocol.
+- `regression/` tests specific external PDFs. See the [PDF requirements](regression/README.md).
+- `support/` contains shared test code, not tests.
 
-Синтетические проверки регрессий остаются рядом с соответствующим алгоритмом в `unit/`. Папка `regression/` предназначена именно для внешних документов.
+If a regression test generates its own data, keep it with the other tests for that algorithm in `unit/`. Use `regression/` only for external PDFs.
 
-Тесты используют GoogleTest и GoogleMock. Регистрация отдельных кейсов через `gtest_discover_tests` находится в `tests/CMakeLists.txt`: имена CTest имеют вид `<tool>.<suite>.<case>`, а исполняемые файлы по-прежнему называются `test_<tool>`. Основные labels совпадают с папками: `unit`, `integration`, `e2e`, `regression`. Дополнительные: `fast`, `pdf`, `ocr`, `tables`, `real-pdf`. OCR-тесты имеют увеличенный таймаут.
+## Writing tests
 
-Используйте `TEST`/`TEST_F`, стандартные `EXPECT_*` и `ASSERT_*`, а для коллекций и строк — матчеры GoogleMock (`EXPECT_THAT`, `ElementsAre`, `HasSubstr` и другие). Фатальные проверки нужны перед индексированием и разыменованием. Не создавайте собственные `main()` и функции проверки условий. Временные файлы и смену рабочего каталога оформляйте через RAII, чтобы очистка выполнялась и после неудачной проверки. Реальные PDF/OCR-сценарии не заменяются моками.
+The tests use GoogleTest and GoogleMock. In `tests/CMakeLists.txt`, `gtest_discover_tests` registers each test separately.
 
-## Запуск
+- CTest name: `<tool>.<suite>.<case>`
+- Executable: `test_<tool>`
+- Main labels: `unit`, `integration`, `e2e`, `regression`
+- Additional labels: `fast`, `pdf`, `ocr`, `tables`, `real-pdf`
 
-Локальная сборка и проверка выполняются в Docker:
+OCR tests have longer timeouts.
+
+Use `TEST` or `TEST_F` with standard `EXPECT_*` and `ASSERT_*` assertions. For strings and collections, use `EXPECT_THAT` with GoogleMock matchers such as `ElementsAre` and `HasSubstr`. Use `ASSERT_*` to check bounds and pointers before accessing an element or dereferencing a pointer.
+
+Don’t write a custom `main()` or assertion helpers. Use RAII to remove temporary files and restore the working directory even if a test fails. Don’t replace PDF processing or OCR with mocks.
+
+Test algorithms separately from PDF handling. Move repeated setup code to `support/`, but keep expected results with each test.
+
+## Running tests
+
+Build the project and run tests in Docker:
 
 ```bash
 docker build --target build --progress plain -t pdf-tools:gtest-build .
@@ -23,12 +36,12 @@ docker run --rm pdf-tools:gtest-build ctest --test-dir /build -R '^table_extract
 docker run --rm pdf-tools:gtest-build /build/bin/test_contrast --gtest_list_tests
 ```
 
-Сборочный образ включает `libgtest-dev` и `libgmock-dev`; runtime-образ — нет. При `-DBUILD_TESTING=OFF` CMake не ищет GoogleTest/GoogleMock.
-
-При добавлении кейсов отделяйте проверку алгоритма от проверки PDF-обёртки. Общие fixtures выносите в `support/` по мере появления повторяющегося кода, но ожидаемые результаты оставляйте рядом с тестом.
+Only the build image includes `libgtest-dev` and `libgmock-dev`. With `-DBUILD_TESTING=OFF`, CMake skips the search for GoogleTest and GoogleMock.
 
 ## GitHub Actions
 
-Workflow `.github/workflows/ci.yml` запускается при каждом push, в pull request и вручную через Actions. Задача `native` собирает build-stage существующего Dockerfile: компилирует все CLI и тесты в Release, запускает CTest с `--output-on-failure` и проверяет установку бинарников. Зависимости и OCR-модели совпадают с Docker-сборкой проекта.
+GitHub Actions runs `.github/workflows/ci.yml` on pushes and pull requests. You can also start it manually.
 
-Регрессии на внешних PDF отмечаются как `Skipped`: необходимые fixtures пока не включены в репозиторий. Остальные CTest-тесты запускаются без фильтрации.
+The `native` job uses the `build` stage of the project’s Dockerfile. It builds all tools and tests in Release mode, runs CTest with `--output-on-failure` and checks that the tools install correctly. It uses the same dependencies and OCR models as the local Docker build.
+
+CTest marks the external PDF tests as `Skipped` because the repository doesn’t include those files. CI runs all other tests without filters.

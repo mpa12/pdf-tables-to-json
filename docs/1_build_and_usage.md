@@ -4,9 +4,11 @@
 
 ## Build and runtime requirements
 
-The project uses C++17 and CMake 3.16 or newer. CMake discovers OpenCV, Poppler C++, Cairo, Tesseract, and Leptonica through pkg-config, plus nlohmann JSON and threads. The current deployment targets Linux/POSIX: subprocesses use POSIX APIs, and protocol/debug executable discovery uses `/proc/self/exe`.
+You need C++17 and CMake 3.16 or later. CMake uses pkg-config to find OpenCV, Poppler C++, Cairo, Tesseract and Leptonica. It also looks for nlohmann JSON and threads.
 
-The Debian package set used by the project is:
+The tools target Linux. They use POSIX APIs to start child processes and `/proc/self/exe` to find executables in protocol and debug modes.
+
+On Debian, the project uses these packages:
 
 ```text
 g++ cmake make pkg-config libgtest-dev libgmock-dev libopencv-dev libpoppler-cpp-dev libcairo2-dev
@@ -53,7 +55,9 @@ docker compose exec -T pdf-tools process_pdf input.pdf > tables.json
 docker compose down
 ```
 
-Supply `input.pdf` in the project directory before running. Compose mounts the project as `/project`, uses the `pdf-tools` image/container/service name, and defaults to UID/GID 1000:1000 when overrides are absent. The container stays idle until a command is run; it exposes no service port. The host shell creates `tables.json` in this example.
+Put `input.pdf` in the project directory. The host shell writes `tables.json`.
+
+Compose mounts the project at `/project` and names the image, container and service `pdf-tools`. The default UID and GID are `1000:1000`. The container waits for commands and exposes no port.
 
 The Docker build compiles, runs CTest, and installs all nine executables. It requires package/model download access. The final image contains runtime dependencies and models, not the compiler or tests. Rebuild after source changes; the source mount does not rebuild installed executables.
 
@@ -64,9 +68,13 @@ The Docker build compiles, runs CTest, and installs all nine executables. It req
 ./build/bin/process_pdf input.pdf 4 > tables.json
 ```
 
-The optional worker count is 1–32, default 2. Stages and OCR languages (`rus+eng`) otherwise use fixed defaults. The program writes a table array to stdout, or `[]` if no tables are extracted. It creates no intermediate files. Results are ordered by source page; `page` counts pages retained by detection, **not original PDF page numbers**. See the [schema](9_table_export.md).
+Choose 1–32 workers (default: 2). The processing stages and OCR languages (`rus+eng`) are fixed.
 
-The CLI suppresses library diagnostics during processing and reports fatal exceptions on stderr. Page-processing failures produce no final array; stdout write failures can still leave partial output. Shell redirection creates/truncates its destination before the program runs, so check the exit status rather than file existence. Native calls do not apply the CLI's diagnostic suppression.
+The command writes a JSON array to stdout and creates no intermediate files. If it extracts no tables, it prints `[]`. Results follow the source order, but `page` counts **only the pages the detector kept**. See the [schema](9_table_export.md).
+
+Check the exit status, not just the output file. The shell creates or clears the file before the command starts. If a page fails, the CLI prints no array. If writing to stdout fails, the file may contain only part of the array.
+
+The CLI hides library diagnostics and reports fatal errors on stderr. Direct C++ calls do not hide diagnostics.
 
 ## Debug pipeline
 
@@ -83,9 +91,11 @@ This invokes adjacent executables, without a shell or PATH lookup, in this order
 5. `text_layer_pdf` → `output/text_layer_docs/input.pdf`
 6. `tables_to_json` → `output/json_docs/input.json`
 
-All six destination paths and helper availability are checked before processing. Existing output causes failure; completed stages remain after later failures. No-table detection stops successfully after step 4, without creating the detected PDF or running OCR/export. Red-line visualization is not a pipeline stage.
+Before starting, the command checks all six output paths and helper programs. It stops if an output already exists. If a later step fails, earlier files remain.
 
-Use a new workspace for each job. Fast and debug modes share core algorithms but differ in intermediate rasterization, PDF text-layer assembly, and word extraction; identical OCR strings are not guaranteed.
+If step 4 finds no tables, the command succeeds without saving a filtered PDF or running OCR and export. The pipeline does not draw red lines.
+
+Use a new workspace for each job. Debug mode renders pages again, adds a text layer and reads words back from the PDF. These steps can change the OCR results compared with fast mode.
 
 ## Positional command reference
 

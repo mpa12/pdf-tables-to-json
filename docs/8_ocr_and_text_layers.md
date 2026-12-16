@@ -2,7 +2,7 @@
 
 [Start here](0_start_here.md) · [Architecture](2_architecture.md) · [Table export](9_table_export.md)
 
-The OCR module supports two outputs: word boxes directly from an in-memory image, or an invisible text layer over a PDF. Both recognize table cells separately and also process text outside cells.
+OCR reads each cell separately and also reads text outside cells. It can return words and their positions from an image in memory or add an invisible text layer to a PDF.
 
 ## CLI and file API
 
@@ -27,7 +27,7 @@ Header: [`src/ocr/text_layer_pdf.h`](../src/ocr/text_layer_pdf.h).
 5. Cover cells in another copy and recognize the outside region using automatic page segmentation.
 6. Recognize each cell as a single text block, using the full image and a recognition rectangle so coordinates remain page-relative.
 
-The original page image is not cleaned in the final PDF. Cleanup is geometric, not a blacklist of characters: legitimate vertical bars are not globally discarded. Characters touching rules or their erasure margin can nevertheless be damaged.
+Only the OCR copy changes. The final PDF keeps the original page image. The tool removes lines by shape, so it doesn’t discard every vertical bar. It can still damage characters on or near a line.
 
 ## In-memory API
 
@@ -38,7 +38,9 @@ std::vector<parsing::tables_to_json::Word> recognize_image(
 
 This function is in `parsing::text_layer_pdf`. The caller initializes `ocr` before calling and must not share it concurrently. Input must be a nonempty two-dimensional `CV_8UC3` BGR image with positive DPI. The input is not modified and no files or subprocesses are created.
 
-Words have UTF-8 text and bounding coordinates in PDF points with a top-left origin (`72 / image_dpi` points per pixel). Outside text is returned first, then cell text; use boxes rather than vector order to determine layout. Recognition state is cleared and the original segmentation mode is restored, allowing the initialized engine to be reused. Pair the returned words with the same image and DPI when calling `tables_to_json::extract_tables`.
+Each word includes UTF-8 text and a box measured in PDF points from the top left (`72 / image_dpi` points per pixel). Text outside cells comes first, then cell text. Use the boxes to find each word’s position, not the order of the words.
+
+The function clears recognition state and restores the original segmentation mode. You can reuse the engine. Pass the same image and DPI to `tables_to_json::extract_tables` along with the words.
 
 ## PDF assembly
 
@@ -46,7 +48,7 @@ The file-oriented path creates text-only region PDFs with Tesseract. `merge_regi
 
 Per-page layers are assembled in page order and overlaid on the source PDF. Visible source content remains, including ruled lines; the cleanup image is not substituted. Blank pages are preserved. Temporary assembly files are removed during normal success or exception unwinding, and the final PDF is published only after assembly succeeds.
 
-This overlay path does not strip an existing text layer: applying it to an already searchable PDF may duplicate text. It rewrites the PDF and must not be used to preserve digital signature validity.
+The tool adds a layer without removing existing text. On a searchable PDF, this can duplicate text. Don’t use it if a digital signature must stay valid: it rewrites the PDF.
 
 ## Limitations and errors
 

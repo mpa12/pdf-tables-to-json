@@ -1,16 +1,16 @@
-# Регрессии на реальных PDF
+# Regression tests with real PDFs
 
-Тесты читают PDF с готовым текстовым слоем и не создают файлы рядом с ними. Произвольный PDF из `documents/` не является подходящим fixture.
+Each test needs a specific PDF with a text layer. An arbitrary file from `documents/` won’t work. The tests only read the PDFs and create no files alongside them.
 
-| CTest | CMake FILEPATH | Ожидаемые данные |
+| CTest | CMake FILEPATH | Expected data |
 | --- | --- | --- |
-| `tables_regression.TablesRegression.Original` | `TABLES_REGRESSION_PDF` | Страница 2: строки 1220 / 2 619 и 1230 / 2 843 795; страница 4: 1420 / 660 |
-| `tables_regression.TablesRegression.V2` | `TABLES_REGRESSION_V2_PDF` | Страница 2: полная строка 1210 / 15 400 / 12 368 / 13 847 |
+| `tables_regression.TablesRegression.Original` | `TABLES_REGRESSION_PDF` | Page 2: rows 1220 / 2 619 and 1230 / 2 843 795; page 4: 1420 / 660 |
+| `tables_regression.TablesRegression.V2` | `TABLES_REGRESSION_V2_PDF` | Page 2: full row 1210 / 15 400 / 12 368 / 13 847 |
 
-Точные строки, включая подписи и остальные столбцы, закреплены в `test_tables_regression.cpp`.
+See `test_tables_regression.cpp` for the exact text of each row, including labels and values in the other columns.
 
-Указывайте абсолютный путь к соответствующему документу через CMake cache. Путь должен быть доступен в среде запуска тестов (в том числе внутри контейнера).
+Set the matching CMake cache variable to the absolute path of the PDF. If you run tests in a container, the file must be available at that path inside the container.
 
-Пустой путь даёт явный `Skipped` через `GTEST_SKIP()`; CTest распознаёт этот статус. Настроенный, но отсутствующий, нечитаемый или неподходящий PDF приводит к ошибке теста.
+If the path is empty, the test calls `GTEST_SKIP()` and CTest reports `Skipped`. If you set a path but the file is missing, unreadable or the wrong PDF, the test fails.
 
-Портативные исходные fixtures пока не закреплены в репозитории. При их добавлении следует документировать происхождение, допустимость распространения и SHA-256 каждого файла; до этого тесты не выбирают документы автоматически.
+The repository doesn’t include these PDFs. The tests never select files automatically. If you add the PDFs, document each file’s source, redistribution terms and SHA-256 checksum.

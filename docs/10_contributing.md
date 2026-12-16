@@ -4,7 +4,7 @@
 
 ## Development environment
 
-Use Docker for local native development; host-native CMake and PDF/OCR dependencies are not required. Run commands from the repository root.
+Run commands from the repository root. Use Docker for local development. You don’t need to install CMake or PDF and OCR libraries on your machine.
 
 ```bash
 LOCAL_UID=$(id -u) LOCAL_GID=$(id -g) docker compose up -d --build
@@ -12,7 +12,9 @@ docker compose exec -T pdf-tools process_pdf documents/input.pdf
 docker compose down
 ```
 
-Supply your own `documents/input.pdf`. Compose mounts the checkout at `/project`, but binaries are installed in the image: **rebuild after native source changes**. The first build requires network access to download system dependencies and pinned OCR models. `documents/` and `output/` are ignored local data; do not commit generated artifacts or private PDFs.
+Put your PDF in `documents/input.pdf`. The first build downloads dependencies and specific OCR models, so it needs internet access.
+
+Compose mounts the repository at `/project`, but the image contains the compiled tools. **Rebuild the image after changing native code.** Git ignores `documents/` and `output/`. Don’t commit private PDFs or generated files.
 
 The runtime image contains no compiler or test executables. Use the Docker build stage for native tests.
 
@@ -40,7 +42,7 @@ Tests use GoogleTest and GoogleMock and link core libraries, not implementation 
 - `tests/e2e/`: pipelines and the CLI JSON protocol.
 - `tests/regression/`: dedicated external PDF fixtures; these tests skip when fixtures are not configured.
 
-Prefer synthetic images and PDFs so ordinary tests need no files from `documents/`. Use standard assertions and matchers, with RAII cleanup for temporary resources. For a bug fix, add a regression case that demonstrates the failure. See [test conventions](../tests/README.md) and [external regression fixtures](../tests/regression/README.md).
+Generate test images and PDFs so tests run without `documents/`. Use standard assertions and matchers. Use RAII to clean up temporary files. When fixing a bug, add a test that reproduces it. See [test conventions](../tests/README.md) and [external regression fixtures](../tests/regression/README.md).
 
 ## Formatting
 
@@ -67,7 +69,14 @@ Preserve these public contracts:
 - OCR words and images must use the same transformed coordinate frame and DPI. OCR engines are worker-local, never shared concurrently.
 - Fast and debug pipelines share algorithms but need not produce identical OCR text.
 
-When adding an operation or option, update core validation, positional parsing, protocol allowlists and argument mapping, response/artifact handling, tests, and documentation together. Coordinate corresponding client changes with the separate [PHP binding repository](https://github.com/mpa12/pdf-tables-to-json-php). Read the [architecture](2_architecture.md) and [protocol contract](3_cli_json_protocol.md) before changing these boundaries.
+Before adding an operation or option, read the [architecture](2_architecture.md) and [protocol contract](3_cli_json_protocol.md). Update these parts together:
+
+- Core validation and positional arguments.
+- Allowed protocol options and how they map to arguments.
+- Response fields and output files.
+- Tests and documentation.
+
+Coordinate client changes with the separate [PHP binding repository](https://github.com/mpa12/pdf-tables-to-json-php).
 
 ## Pull requests
 

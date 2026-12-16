@@ -1,12 +1,12 @@
 # pdf-tables-to-json
 
-C++ library and CLI for extracting ruled tables from PDFs into JSON, including scanned documents. Supports Russian and English OCR, parallel page processing, and a [PHP/Laravel binding](https://github.com/mpa12/pdf-tables-to-json-php).
+This C++ library and CLI turn PDF tables with visible borders into JSON. They process pages in parallel and read Russian and English text from scans using OCR. A [PHP/Laravel binding](https://github.com/mpa12/pdf-tables-to-json-php) is also available.
 
 ## Installation
 
 ### Native utilities
 
-For **Ubuntu 24.04 amd64**, install the latest published GitHub Release from the terminal (requires `curl`):
+On **Ubuntu 24.04 amd64**, use `curl` to install the latest GitHub release:
 
 ```bash
 (
@@ -25,9 +25,11 @@ For **Ubuntu 24.04 amd64**, install the latest published GitHub Release from the
 )
 ```
 
-The release must include both the package and `SHA256SUMS`; Actions artifacts alone are not available at this URL. For a reproducible installation, replace `releases/latest/download` with `releases/download/v0.1.0` (or another published tag with these assets). If a new release is published between the two downloads, checksum verification may fail; retry or pin a tag. Checksums verify download integrity, not publisher identity.
+The release must include the package and `SHA256SUMS`. The URL above does not work for GitHub Actions artifacts.
 
-`apt` installs system dependencies and Russian/English OCR models; utilities are installed in `/usr/bin`. To update, run the installation commands again. This does not configure an APT repository, so it does not enable automatic updates through `apt upgrade`.
+To install a specific version, replace `releases/latest/download` with `releases/download/v0.1.0` or another published tag that includes both files. If a release changes between downloads, the checksum may fail. Retry or use a specific tag. The checksum checks the file, not the publisher’s identity.
+
+`apt` installs the tools in `/usr/bin`, along with their dependencies and the Russian and English OCR models. To update, repeat the installation. `apt upgrade` won’t update these tools because this method adds no APT repository.
 
 Alternatively, download and unpack the **Debian package** GitHub Actions artifact, then run `sudo apt install ./pdf-tables-to-json_ubuntu-24.04_amd64.deb`. For other systems, see [building from source](docs/1_build_and_usage.md#build-and-runtime-requirements).
 
@@ -39,7 +41,9 @@ Extract tables from a PDF:
 process_pdf documents/input.pdf > result.json
 ```
 
-Outputs a JSON array (`[]` if no tables are found), without intermediate files. Input paths must be relative. Check the exit status: shell redirection overwrites `result.json` even if processing fails.
+Use a relative input path. The command prints a JSON array, or `[]` if it finds no tables. It creates no intermediate files.
+
+**Check the exit status.** The shell overwrites `result.json` even if the command fails.
 
 ## Documentation
 

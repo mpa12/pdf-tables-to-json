@@ -2,7 +2,7 @@
 
 [Start here](0_start_here.md) · [Build and CLI conventions](1_build_and_usage.md)
 
-`contrast_pdf` removes pale content by global brightness thresholding. It is not adaptive contrast enhancement or background estimation.
+`contrast_pdf` turns each page black and white. It uses one brightness threshold for the whole page, without adjusting for the background.
 
 ## Usage and API
 
@@ -12,7 +12,9 @@
 ./build/bin/contrast_pdf input.pdf 150
 ```
 
-The optional threshold is an integer from 0 to 255, default **180**. Output is `output/contrast_docs/input.pdf`, relative to the working directory. These examples are alternatives: a second invocation cannot overwrite the first output. Input must be a relative path to an existing PDF. Protocol mode exposes the same setting as `options.threshold` and supports absolute paths/custom destinations; see [CLI protocol](3_cli_json_protocol.md).
+Use a relative path to an existing PDF. Choose an integer threshold from 0 to 255 (default: **180**).
+
+Run only one example. Both write to `output/contrast_docs/input.pdf` under the working directory, and neither overwrites files. For absolute paths or a custom destination, use the [CLI protocol](3_cli_json_protocol.md) and set `options.threshold`.
 
 Header: [`src/pdf/contrast_pdf.h`](../src/pdf/contrast_pdf.h).
 
@@ -21,11 +23,13 @@ Header: [`src/pdf/contrast_pdf.h`](../src/pdf/contrast_pdf.h).
 
 ## Algorithm
 
-The PDF wrapper renders each page at 300 DPI. The image function converts BGR to grayscale, then maps brightness **below** the threshold to black and brightness **at or above** it to white. A threshold of 0 therefore produces white everywhere; 255 retains only fully white pixels as white.
+The tool renders each page at 300 DPI and converts BGR pixels to grayscale. Pixels **below** the threshold turn black. All others turn white. At 0, the whole page turns white. At 255, only pure white stays white.
 
-Lower thresholds remove more pale content, including faint text and rules. Higher thresholds retain more content and noise. Color is evaluated only through grayscale brightness. Thresholds should be chosen by inspecting both text and table borders, because lost rules affect later detection and extraction.
+A lower threshold removes more noise but can erase faint text and borders. A higher threshold keeps more detail and noise. Check both the text and the borders. Missing lines can prevent the tools from finding tables or cells.
 
-The output preserves page count/order, with physical dimensions derived from the raster at 300 DPI. It does not preserve the original text layer, vector objects, links, or forms as such. Photographs and gradients become binary images. The fast pipeline uses this same image transform before denoising and deskewing, with the default threshold fixed.
+The output keeps all pages in order. The 300 DPI images determine the page sizes. Photos and gradients become black and white. Text layers, vector objects, links and forms no longer work as PDF elements.
+
+Fast mode always uses the default threshold before removing noise and straightening pages.
 
 ## Errors and tests
 

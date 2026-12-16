@@ -1,10 +1,10 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+How to build, test and change this project with Claude Code (claude.ai/code).
 
 ## Build, test, and formatting
 
-Run commands from the repository root unless stated otherwise. **Local execution uses Docker Compose, not host-native binaries.** Use the Docker commands below to build, test, and run the native tools; do not assume CMake or native dependencies are installed on the host. The project uses C++17 and CMake.
+Run commands from the repository root unless noted otherwise. **Use Docker Compose, not host binaries.** Build, test and run the tools with the Docker commands below. The project uses C++17 and CMake, but the host may lack CMake and native dependencies.
 
 ### Local execution (Docker)
 
@@ -61,7 +61,7 @@ CI uses the Docker build stage for native tests and separately checks C++ format
 
 ## Architecture
 
-This is a native PDF table extraction library with nine thin CLI adapters. The PHP client is maintained in a [separate repository](https://github.com/mpa12/pdf-tables-to-json-php). `CMakeLists.txt` creates a `<tool>_core` library and an executable for each tool; shared libraries provide line detection, raster writing, IO, and the CLI protocol. Keep algorithms in `src/`, not `apps/`, which handles arguments, protocol dispatch, and exit/error behavior.
+The library extracts tables from PDFs. Nine CLI tools call the library. The PHP client is maintained in a [separate repository](https://github.com/mpa12/pdf-tables-to-json-php). `CMakeLists.txt` creates a `<tool>_core` library and an executable for each tool; shared libraries provide line detection, raster writing, IO, and the CLI protocol. Keep algorithms in `src/`, not `apps/`, which handles arguments, protocol dispatch, and exit/error behavior.
 
 - **Fast path — `src/pipeline/process_pdf.cpp`:** render each page once at 300 DPI → threshold → convert grayscale back to BGR → denoise → deskew → select table pages → OCR → reconstruct cells/export JSON. It calls core functions directly, keeps intermediate images in memory, and does not create a searchable PDF or launch stage executables.
 - **Debug path — `src/pipeline/process_pdf_debug.cpp`:** invokes six sibling executables for contrast, denoise, rotation, table detection, text layering, and export. It preserves intermediate PDFs, preflights output conflicts, and stops before OCR/export when no pages are selected. Re-rendering and PDF text-layer extraction mean its results need not exactly match the fast path. Previously published stages remain after later failures.
@@ -82,6 +82,6 @@ Every executable supports the version-1 JSON adapter in `src/io/cli_protocol.cpp
 
 `hasTables` is operation-dependent: detector/debug use retained-page artifact existence, whereas fast/export use nonempty exported data. No-table detection can succeed without an output artifact.
 
-Adding options or operations requires coordinated changes to positional parsing/core validation, protocol option allowlists and argument mapping, artifact/response mapping, and affected clients in their separate repositories. Do not change only the CLI adapter.
+When adding options or operations, update more than the CLI adapter. Update positional parsing, core validation, allowed protocol options, argument mapping, output files and response fields together. Update affected clients in their own repositories.
 
 For details, start with `docs/0_start_here.md` and `docs/2_architecture.md`; protocol contracts are in `docs/3_cli_json_protocol.md`, OCR in `docs/8_ocr_and_text_layers.md`, cell reconstruction in `docs/9_table_export.md`.

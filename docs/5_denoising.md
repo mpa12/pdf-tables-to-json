@@ -2,7 +2,7 @@
 
 [Start here](0_start_here.md) · [Build and CLI conventions](1_build_and_usage.md)
 
-`denoise_pdf` paints small isolated foreground components white while preserving other pixels. It targets specks on light document backgrounds, not photographic noise.
+`denoise_pdf` removes small, isolated specks by painting them white. It leaves other pixels alone. Use it for documents with light backgrounds, not photos.
 
 ## Usage and API
 
@@ -17,7 +17,9 @@
 | `max_area` | 1–1000 | 4 | Maximum ordinary component area to remove, inclusive |
 | `threshold` | 1–255 | 245 | Brightness below which a pixel belongs to foreground |
 
-Areas are pixel counts after rendering at 300 DPI, not diameters or source-scan units. Output is `output/denoise_docs/input.pdf`. Input is relative; existing output is not replaced. [Protocol mode](3_cli_json_protocol.md) calls the options `maxArea` and `threshold`.
+Count pixels at 300 DPI to measure area. Don’t use the speck’s diameter or the original scan resolution.
+
+Use a relative input path. The tool writes `output/denoise_docs/input.pdf` and never overwrites it. In [protocol mode](3_cli_json_protocol.md), the options are `maxArea` and `threshold`.
 
 Header: [`src/pdf/denoise_pdf.h`](../src/pdf/denoise_pdf.h).
 
@@ -34,11 +36,11 @@ Header: [`src/pdf/denoise_pdf.h`](../src/pdf/denoise_pdf.h).
 5. Apply an additional enclosed-cavity heuristic: isolated foreground islands inside small holes can be removed up to 64 pixels, provided they occupy no more than 15% of the enclosing hole area and the hole is no larger than 80×80 pixels.
 6. Paint selected components white in a copy of the original color image. All other pixels remain unchanged.
 
-The cavity rule is independent of the ordinary area setting. It is geometric, not recognition of letter shapes, and does not apply the stronger threshold to a whole large table cell.
+The cavity rule ignores the usual area setting. It checks shapes, not letters. It does not apply the stricter threshold to an entire large table cell.
 
 ## Limitations
 
-The algorithm cannot distinguish punctuation, diacritics, and legitimate small marks from noise. Increasing `max_area` can erase characters. Noise connected to text or a rule remains part of that larger component; it is not separately removed. Gray/colored backgrounds can join components, and white replacement may be visible on a nonwhite background.
+A high `max_area` can erase punctuation, accents and small characters. The tool keeps specks attached to text or lines because it sees them as part of the same shape. Gray or colored backgrounds can also join shapes and make white patches visible.
 
 Page count and order are retained; page dimensions are rounded through rasterization. Original searchable text and vector/interactive PDF structure are not preserved. In the fast pipeline this step follows binary contrast thresholding; running it independently on a color PDF is a different input condition.
 

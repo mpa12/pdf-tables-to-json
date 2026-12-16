@@ -2,7 +2,7 @@
 
 [Start here](0_start_here.md) · [OCR](8_ocr_and_text_layers.md) · [Architecture](2_architecture.md)
 
-`tables_to_json` combines visible ruled-cell geometry with an **existing PDF text layer**. It does not perform OCR. For a scan, use `process_pdf` end to end, or create a text layer first.
+`tables_to_json` finds cells by their borders and reads their contents from an **existing PDF text layer**. It does not run OCR. For scans, use `process_pdf` or add a text layer first.
 
 ## Usage and API
 
@@ -10,7 +10,7 @@
 ./build/bin/tables_to_json input.pdf
 ```
 
-Output is `output/json_docs/input.json`. The input path is relative, output directories are created as needed, and existing JSON is not overwritten. Progress is printed to stdout; the array is stored in the output file. [Protocol mode](3_cli_json_protocol.md) returns the array as `data` and reports the JSON artifact path.
+Use a relative input path. The command prints progress to stdout and saves the array in `output/json_docs/input.json`. It creates missing directories but never overwrites a file. [Protocol mode](3_cli_json_protocol.md) returns the array as `data` and includes the path to the JSON file.
 
 Header: [`src/tables/tables_to_json.h`](../src/tables/tables_to_json.h).
 
@@ -30,13 +30,15 @@ The document result is an array of objects. Each object has:
 | `table` | array of row arrays | Detected cells in reading order |
 | each cell | string | Text within that cell; `""` when empty |
 
-Multiple tables can share a page number. Tables are ordered top-to-bottom, then left-to-right for equal top coordinates. A continuation on another page is a separate object. No detected tables produces `[]`; a detected grid with no usable text produces empty strings, not OCR output.
+A page can contain several tables. The tool lists them from top to bottom. If two start at the same height, the left one comes first. A table that continues on another page becomes a separate object.
 
-Within a cell, words are ordered into visual lines, joined with spaces, and lines are separated by newline characters. JSON escapes control characters. Numeric-looking strings remain strings, including leading zeros. There is no numeric parsing or OCR correction.
+No tables gives `[]`. A grid without readable text gives empty strings in its cells.
 
-Only actual detected cells are emitted. A merged cell occurs once, in the row where it starts. There are no placeholder cells for its span, no coordinates, and no `rowspan`/`colspan` fields. Row lengths may differ; array indices are not necessarily globally aligned column indices.
+Within each cell, spaces separate words and newlines separate lines. JSON escapes control characters. Values such as `0012` stay strings with their leading zeros. The tool does not correct OCR mistakes.
 
-**Pipeline numbering differs from original-document numbering.** The standalone command numbers the pages of its input PDF. Debug mode exports a PDF from which unselected pages have already been removed. Fast mode deliberately matches that retained-page numbering. If original-page provenance is required, the current result schema does not provide it.
+A merged cell appears once, in its first row. The output has no placeholders, coordinates, `rowspan` or `colspan`. Rows can have different lengths, so the same index may refer to different columns.
+
+**Which page does `page` refer to?** `tables_to_json` counts pages in the PDF you give it. Debug mode removes unselected pages before export. Fast mode uses the same numbering. For example, if the detector keeps only pages 3 and 7, they become pages 1 and 2. The JSON does not include their original numbers.
 
 ## Reconstruction algorithm
 
@@ -51,13 +53,13 @@ Only actual detected cells are emitted. A merged cell occurs once, in the row wh
 7. Assign each word once to the cell with greatest positive intersection area. Words outside all cells are omitted with a warning.
 8. Group cells by their top boundary, sort each row left-to-right, and format each cell's words into lines.
 
-Text is used only after geometry establishes cells. There is **no whitespace-based table fallback** and no reconstruction of missing columns from values. The mask repairs are specific geometric heuristics, not a general solution to damaged grids.
+The tool finds cells before it reads text. It cannot infer a table from spaces or fill in missing columns from values. It can repair some gaps in the grid, but not every damaged border.
 
 ## Limitations and diagnostics
 
 Borderless tables, pale/dashed/short rules, major gaps, substantial skew, and perspective distortion may be missed. Nearby or shared borders can merge tables. Decorative rectangles can become single-cell tables. Words crossing a boundary are assigned whole, not split, and inaccurate OCR boxes can select the wrong cell. Reading order assumes horizontal left-to-right text.
 
-A PDF without usable text produces a warning and empty cells. A page without exportable cells produces a warning and is omitted. These are successful extraction outcomes, not exceptions. The fast CLI suppresses these warnings; use standalone/debug processing for diagnosis.
+If the PDF has no usable text, the tool warns you and leaves cells empty. If a page has no cells to export, it warns you and skips the page. Neither case is an error. Use standalone or debug mode to see warnings. Fast mode hides them.
 
 Invalid/locked PDFs, invalid paths, output conflicts, and rendering/writing failures are errors. File output is published without overwrite after complete serialization; the source is unchanged.
 

@@ -2,9 +2,11 @@
 
 [Start here](0_start_here.md) · [Build and CLI usage](1_build_and_usage.md) · [PHP binding](https://github.com/mpa12/pdf-tables-to-json-php)
 
-Use this interface for programmatic integration instead of parsing progress logs. The adapter is implemented in [`src/io/cli_protocol.cpp`](../src/io/cli_protocol.cpp); all application entry points dispatch to it before positional argument parsing.
+Use the JSON protocol to call the tools from another program. You won’t need to parse progress logs. Each tool checks for a protocol request in [`src/io/cli_protocol.cpp`](../src/io/cli_protocol.cpp) before reading positional arguments.
 
-All nine executables accept `binary --request-json /absolute/request.json`. Positional legacy invocations remain unchanged. Protocol mode runs an isolated legacy child; it does not change the caller's working directory. Linux `/proc/self/exe` is required. Keep all debug stage binaries alongside `process_pdf_debug`.
+All nine tools accept `binary --request-json /absolute/request.json`. You can still use positional arguments directly.
+
+Protocol mode runs the positional command in a child process. The caller’s working directory stays the same. This requires Linux `/proc/self/exe`. Keep the debug tools next to `process_pdf_debug`.
 
 ## Request
 
@@ -18,9 +20,15 @@ All nine executables accept `binary --request-json /absolute/request.json`. Posi
 }
 ```
 
-`protocolVersion`, `input`, and `workspace` are required. `output` and `options` are optional; options defaults to `{}`. Unknown request fields and options are rejected. Version must be integer `1`, not a string, boolean or floating-point value. Paths must be absolute strings without NUL. Input must be a readable regular PDF file.
+- Set `protocolVersion` to the integer `1`. Strings, booleans and floating-point values are invalid.
+- Provide `input` and `workspace`. The input must be a readable regular PDF file.
+- Use absolute paths without NUL characters. Pass them as strings.
+- You can omit `output` and `options`. The default for `options` is `{}`.
+- Unknown fields and options cause an error.
 
-Workspace must be unique to this invocation and already exist. The adapter atomically claims `.cli-protocol` and refuses reuse. Reserved paths `input`, `output`, and `result.json` must not already exist. Input is copied to `workspace/input/document.pdf`, independent of the original filename. Workspaces and generated files remain available after success or failure; their lifecycle belongs to the caller. Use a private workspace not writable by untrusted processes.
+Create a private workspace for each request. Don’t let untrusted processes write to it. It must not contain `input`, `output` or `result.json`.
+
+The adapter creates `.cli-protocol` atomically to prevent reuse. It copies the PDF to `workspace/input/document.pdf` regardless of its original name. Files remain after success or failure. Your program must clean them up.
 
 | Binary | Allowed options (defaults) |
 | --- | --- |
@@ -42,11 +50,11 @@ Save a request like the example above as an absolute-path JSON file, substitutin
 
 For `process_pdf`, use the same request fields but omit `output` or give it a JSON destination such as `/absolute/tables.json`; `options` may contain `{"workers": 2}`. The executable selects the operation, not a request field. Paths containing spaces are JSON strings and should be shell-quoted when passed as the request filename.
 
-Unlike legacy `process_pdf`, protocol mode does create files: it copies the input and captures the resulting array in its workspace. Use a new workspace even when retrying a failed request. The adapter provides filesystem separation for output naming, not an operating-system sandbox or a timeout. The caller must enforce resource limits and cleanup.
+Unlike the positional command, `process_pdf` in protocol mode saves both the input copy and the result array. Use a new workspace for every retry. Separate workspaces prevent filename conflicts but provide no sandbox or timeout. Your program must limit resource use and clean up files.
 
 ## Response
 
-Stdout contains exactly one JSON document and a newline; it contains no progress messages. Diagnostic output from workers goes to stderr (legacy `process_pdf` continues to suppress its library diagnostics). Exit status is zero on success.
+On success, the tool exits with code 0. It writes one JSON document and a newline to stdout, with no progress messages. Worker diagnostics go to stderr. The underlying `process_pdf` command still suppresses library diagnostics.
 
 ```json
 {"protocolVersion":1,"status":"ok","artifacts":{"output":"/absolute/result.pdf"}}
@@ -74,7 +82,9 @@ Codes:
 - `output_exists`: requested destination already exists, including a publication race.
 - `processing_error`: legacy stage failure (including malformed PDF), missing/invalid generated result, filesystem/publication failure or another runtime exception.
 
-Do not infer success from leftover artifacts after an error. Messages are diagnostic text, not stable machine identifiers. The adapter returns 1 for handled protocol errors, including invocation/validation errors. A process killed by a signal or unable to write stdout may not provide a complete response; clients must check both the exit status and the complete JSON document.
+Check both the exit code and the full JSON response. A signal or a write error can cut the response short. Leftover files do not prove success.
+
+The adapter exits with code 1 for handled errors, including invalid arguments and requests. Don’t use message text as an error identifier. It can change.
 
 ## Native verification
 
