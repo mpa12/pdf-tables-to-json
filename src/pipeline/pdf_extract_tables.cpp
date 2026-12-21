@@ -11,8 +11,8 @@
 
 namespace parsing::process_pdf {
 ProcessingResult process_pdf(const fs::path& input, size_t workers) {
-    if (input.is_absolute() || !fs::is_regular_file(input))
-        throw std::runtime_error("Pass a relative path to an existing PDF file.");
+    if (!fs::is_regular_file(input))
+        throw std::runtime_error("Pass a path to an existing PDF file.");
     if (workers < 1 || workers > 32)
         throw std::runtime_error("Worker count must be between 1 and 32.");
     std::unique_ptr<poppler::document> document(poppler::document::load_from_file(input.string()));

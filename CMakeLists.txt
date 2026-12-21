@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(pdf_tools VERSION 0.4.0 LANGUAGES CXX)
+project(pdf_tools VERSION 0.5.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -55,6 +55,7 @@ target_link_libraries(tables_to_json_core PUBLIC line_detection PkgConfig::POPPL
 find_package(Threads REQUIRED)
 add_tool(pdf_extract_tables_debug process_pdf_debug pipeline)
 add_tool(pdf_extract_tables process_pdf pipeline)
+target_compile_definitions(pdf_extract_tables PRIVATE PDF_TOOLS_VERSION="${PROJECT_VERSION}")
 target_link_libraries(process_pdf_core PUBLIC contrast_pdf_core denoise_pdf_core rotate_pdf_core
     detect_tables_pdf_core text_layer_pdf_core tables_to_json_core nlohmann_json::nlohmann_json Threads::Threads)
 if(BUILD_TESTING)

@@ -31,7 +31,7 @@ For development setup, tests, formatting, and pull requests, see the [contributo
 ## Shared conventions
 
 - Run build commands from the project root. Local executables are in `build/bin/`; installed and container executables can be invoked by name.
-- With positional arguments, use **relative input paths**. Tools write files under the working directory. For protocol requests, use **absolute paths** and a new workspace.
+- The fast CLI accepts absolute and relative paths. Other positional tools require **relative input paths** and write files under the working directory. For protocol requests, use **absolute paths** and a new workspace.
 - Tools refuse to overwrite files they create. If two inputs share a filename, use separate working directories or workspaces. When you redirect stdout with `>`, the shell clears any existing destination before the tool starts.
 - Keep the original PDF. Converting pages to images removes text layers, vector data and interactive features.
 - Check the exit code first. On success (code `0`), `pdf_extract_tables` prints `[]` if it exports no tables. If no pages match, `pdf_filter_table_pages` saves no PDF.

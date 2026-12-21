@@ -6,7 +6,7 @@ For PHP or Laravel, see the [PHP client](https://github.com/mpa12/pdf-tables-to-
 
 ## Extract tables
 
-After [installing the CLI](#install-the-cli), pass `pdf_extract_tables` a relative path to your PDF.
+After [installing the CLI](#install-the-cli), pass `pdf_extract_tables` an absolute or relative path to your PDF.
 
 **Use a new output filename.** If `result.json` exists, the shell clears it before `pdf_extract_tables` starts.
 
@@ -17,9 +17,9 @@ pdf_extract_tables documents/input.pdf > result.json
 Check the exit status before reading `result.json`. In Bash, run `printf '%s\n' "$?"` immediately after `pdf_extract_tables`.
 
 - **Exit code `0`:** The command succeeded. `result.json` contains a JSON array. An empty array (`[]`) means the tool exported no tables.
-- **Nonzero exit code:** The command failed. `pdf_extract_tables` wrote no JSON, but the shell may have left an empty file.
+- **Nonzero exit code:** The command failed. Discard stdout, even if some bytes were written.
 
-`pdf_extract_tables` creates no intermediate files.
+`pdf_extract_tables` creates no intermediate files. For automated use, run `OMP_THREAD_LIMIT=1 pdf_extract_tables "/path/to/input.pdf" 2`. See the [direct CLI contract](docs/1_build_and_usage.md#end-to-end-extraction) for thread limits, diagnostics and `--version`.
 
 <a id="native-utilities"></a>
 

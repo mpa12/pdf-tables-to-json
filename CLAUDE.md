@@ -78,7 +78,7 @@ The library extracts tables from PDFs. Nine CLI tools call the library. The PHP 
 - Images are normally `CV_8UC3` BGR, but contrast returns grayscale. Geometry masks use top-left pixel coordinates; OCR/export word boxes use top-left PDF points (`pixels * 72 / dpi`). Words and images must refer to the same transformed frame and DPI. Tesseract bounding boxes already include the recognition rectangle offset.
 - Shared `line_detection::detect/rasterize` exposes centerlines and stroke thickness; rasterization is geometry-only, not ink recovery. Consumer-specific line erasure/repair belongs outside this shared contract.
 - Export reconstructs enclosed rectangular ruled cells, assigns each word to its greatest-overlap cell, and omits outside text. Tables may be ragged: there is no rectangular padding or rowspan/colspan metadata. Standalone `pdf_extract_tables_from_text_layer` reads existing PDF text; it does not perform OCR.
-- Legacy positional CLIs require relative input paths; outputs are relative to the process working directory. File publication is no-overwrite, using hard links, including protection against existing symlink entries. Debug helpers are resolved beside the executable, not through PATH. The fast path does not use or check `output/`.
+- The fast CLI accepts absolute or relative input paths. Other positional CLIs require relative input paths; outputs are relative to the process working directory. File publication is no-overwrite, using hard links, including protection against existing symlink entries. Debug helpers are resolved beside the executable, not through PATH. The fast path does not use or check `output/`.
 
 ## JSON protocol
 

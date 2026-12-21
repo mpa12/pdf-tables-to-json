@@ -5,6 +5,7 @@
 #include <cerrno>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <stdexcept>
 #include <vector>
 #include <sys/wait.h>
@@ -29,15 +30,11 @@ class CliProtocol : public testing::Test {
                     {"options", Json::object()}};
     }
 
-    void invoke(const std::string& op, const Json& req, const std::string& expected,
-                Json& response) {
-        SCOPED_TRACE(op);
-        const auto file = root / "request.json", out = root / "stdout", err = root / "stderr";
-        {
-            std::ofstream stream(file);
-            stream << req.dump();
-            ASSERT_TRUE(stream.good());
-        }
+    void run_cli(const std::string& op, const std::vector<std::string>& args) {
+        const auto out = root / "stdout", err = root / "stderr";
+        std::vector<char*> argv{const_cast<char*>(op.c_str())};
+        for (const auto& arg : args) argv.push_back(const_cast<char*>(arg.c_str()));
+        argv.push_back(nullptr);
         const auto executable = fs::path(PARSING_TEST_BINARY_DIR) / op;
         const pid_t pid = fork();
         ASSERT_NE(pid, -1) << "fork failed";
@@ -48,7 +45,8 @@ class CliProtocol : public testing::Test {
             fd = open(err.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
             if (fd < 0 || dup2(fd, STDERR_FILENO) < 0) _exit(126);
             close(fd);
-            execl(executable.c_str(), op.c_str(), "--request-json", file.c_str(), nullptr);
+            if (close(STDIN_FILENO) < 0 && errno != EBADF) _exit(126);
+            execv(executable.c_str(), argv.data());
             _exit(127);
         }
         int status = 0;
@@ -58,14 +56,29 @@ class CliProtocol : public testing::Test {
         } while (waited == -1 && errno == EINTR);
         ASSERT_EQ(waited, pid) << "worker did not exit";
         ASSERT_TRUE(WIFEXITED(status));
-        std::ifstream stream(out);
-        ASSERT_TRUE(stream.good());
+        exit_code = WEXITSTATUS(status);
+        std::ifstream output(out), diagnostics(err);
+        ASSERT_TRUE(output && diagnostics);
+        stdout_text.assign(std::istreambuf_iterator<char>(output), {});
+        stderr_text.assign(std::istreambuf_iterator<char>(diagnostics), {});
+    }
+
+    void invoke(const std::string& op, const Json& req, const std::string& expected,
+                Json& response) {
+        SCOPED_TRACE(op);
+        const auto file = root / "request.json";
+        {
+            std::ofstream stream(file);
+            stream << req.dump();
+            ASSERT_TRUE(stream.good());
+        }
+        ASSERT_NO_FATAL_FAILURE(run_cli(op, {"--request-json", file.string()}));
         // Rejects trailing diagnostics or multiple JSON values.
-        ASSERT_NO_THROW(response = Json::parse(stream));
+        ASSERT_NO_THROW(response = Json::parse(stdout_text));
         ASSERT_TRUE(response.is_object());
         EXPECT_EQ(response.at("protocolVersion"), 1);
         if (expected.empty()) {
-            EXPECT_EQ(WEXITSTATUS(status), 0);
+            EXPECT_EQ(exit_code, 0);
             ASSERT_EQ(response.at("status"), "ok");
             ASSERT_TRUE(response.at("artifacts").is_object());
             for (const auto& item : response.at("artifacts").items()) {
@@ -75,7 +88,7 @@ class CliProtocol : public testing::Test {
                 EXPECT_TRUE(fs::is_regular_file(artifact)) << artifact;
             }
         } else {
-            EXPECT_NE(WEXITSTATUS(status), 0);
+            EXPECT_NE(exit_code, 0);
             ASSERT_EQ(response.at("status"), "error");
             EXPECT_EQ(response.at("error").at("code"), expected);
         }
@@ -85,6 +98,8 @@ class CliProtocol : public testing::Test {
     const fs::path root = fs::current_path();
     const fs::path pdf = root / "input with spaces; safe.pdf";
     int sequence = 0;
+    int exit_code = -1;
+    std::string stdout_text, stderr_text;
 };
 
 class CliProtocolOperation : public CliProtocol, public testing::WithParamInterface<const char*> {};
@@ -122,6 +137,40 @@ INSTANTIATE_TEST_SUITE_P(AllTools, CliProtocolOperation,
                                          "pdf_highlight_lines", "pdf_filter_table_pages",
                                          "pdf_add_text_layer", "pdf_extract_tables_from_text_layer",
                                          "pdf_extract_tables", "pdf_extract_tables_debug"));
+
+TEST_F(CliProtocol, FastVersionNeedsNoInput) {
+    ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables", {"--version"}));
+    EXPECT_EQ(exit_code, 0);
+    EXPECT_EQ(stdout_text, PDF_TOOLS_VERSION "\n");
+}
+
+TEST_F(CliProtocol, FastDirectExtractionNeedsNoWorkspace) {
+    const auto input = root / "Тест с пробелами; файл.pdf";
+    ASSERT_NO_THROW(test_support::create_pdf_fixture(input, true));
+    ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables", {input.string(), "2"}));
+    ASSERT_EQ(exit_code, 0) << stderr_text;
+    EXPECT_EQ(Json::parse(stdout_text), Json::parse(R"([{"page":1,"table":[["FIRST"]]}])"));
+    ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables", {pdf.filename().string()}));
+    ASSERT_EQ(exit_code, 0) << stderr_text;
+    EXPECT_EQ(stdout_text, "[]\n");
+    EXPECT_FALSE(fs::exists("output"));
+}
+
+TEST_F(CliProtocol, FastDirectErrorsNeverLookLikeEmptyResults) {
+    std::ofstream("invalid.pdf") << "not a PDF";
+    for (const auto& args : std::vector<std::vector<std::string>>{{},
+                                                                  {"missing.pdf"},
+                                                                  {"invalid.pdf"},
+                                                                  {pdf.string(), "0"},
+                                                                  {pdf.string(), "33"},
+                                                                  {pdf.string(), "2x"}}) {
+        SCOPED_TRACE(testing::PrintToString(args));
+        ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables", args));
+        EXPECT_EQ(exit_code, args.empty() ? 2 : 1);
+        EXPECT_TRUE(stdout_text.empty());
+        EXPECT_FALSE(stderr_text.empty());
+    }
+}
 
 TEST_F(CliProtocol, RejectsInvalidWorkers) {
     for (const auto& value : std::vector<Json>{0, 33, true, "2", 1.5}) {

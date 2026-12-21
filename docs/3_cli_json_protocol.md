@@ -54,7 +54,7 @@ Unlike the positional command, `pdf_extract_tables` in protocol mode saves both 
 
 ## Response
 
-On success, the tool exits with code 0. It writes one JSON document and a newline to stdout, with no progress messages. Worker diagnostics go to stderr. The underlying `pdf_extract_tables` command still suppresses library diagnostics.
+On success, the tool exits with code 0. It writes one JSON document and a newline to stdout, with no progress messages. Worker diagnostics go to stderr. The fast command also forwards library warnings. For a table array without workspace files, use the [direct CLI](1_build_and_usage.md#end-to-end-extraction).
 
 ```json
 {"protocolVersion":1,"status":"ok","artifacts":{"output":"/absolute/result.pdf"}}

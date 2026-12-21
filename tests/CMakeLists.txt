@@ -48,6 +48,7 @@ add_dependencies(test_pdf_extract_tables_debug pdf_enhance_contrast pdf_denoise 
 add_parsing_test(cli_protocol e2e nlohmann_json::nlohmann_json PkgConfig::CAIRO)
 add_dependencies(test_cli_protocol pdf_deskew pdf_enhance_contrast pdf_denoise pdf_highlight_lines pdf_filter_table_pages
                  pdf_add_text_layer pdf_extract_tables_from_text_layer pdf_extract_tables pdf_extract_tables_debug)
+target_compile_definitions(test_cli_protocol PRIVATE PDF_TOOLS_VERSION="${PROJECT_VERSION}")
 foreach(name cli_protocol pdf_extract_tables_debug)
     target_compile_definitions(test_${name} PRIVATE PARSING_TEST_BINARY_DIR="$<TARGET_FILE_DIR:pdf_extract_tables>")
 endforeach()

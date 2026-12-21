@@ -66,20 +66,25 @@ The Docker build compiles, runs CTest, and installs all nine executables. It req
 
 ## End-to-end extraction
 
-Choose one command and a new output filename. The shell clears an existing `tables.json` before the command starts.
+For a subprocess that needs only the tables, use the direct CLI. It needs no workspace, intermediate files, stdin or prompts.
 
 ```sh
-./build/bin/pdf_extract_tables input.pdf > tables.json
-./build/bin/pdf_extract_tables input.pdf 4 > tables.json
+OMP_THREAD_LIMIT=1 pdf_extract_tables "/tmp/Пример с пробелами.pdf" 2
+pdf_extract_tables --version
 ```
 
-Choose 1–32 workers (default: 2). The processing stages and OCR languages (`rus+eng`) are fixed.
+- **Arguments:** `pdf_extract_tables <input.pdf> [workers]`. Pass an absolute or relative path as one argument. Use an argument array without a shell; do not include literal shell quotes. `workers` is a decimal integer from 1 to 32 (default 2).
+- **stdout:** one UTF-8 JSON array followed by a newline, for example `[{"page":1,"table":[["0012",""]]}]`. Tables follow source order. `page` counts only pages retained by the detector, starting at 1. Cells are strings; rows can differ in length. See the [schema](9_pdf_extract_tables_from_text_layer.md).
+- **No exported tables:** exit 0 and `[]`, even if the detector retained pages but extraction found no cells.
+- **stderr:** human-readable diagnostics, including library warnings even on success. Drain both streams concurrently. Do not merge them or use message text to decide success.
+- **Exit codes:** 0 success, 1 caught error (including invalid worker count, input, rendering, OCR or output failure), 2 wrong positional argument count. Processing finishes before serialization. On failure discard stdout: a write failure or signal can leave partial data. Accept only a normal exit 0 and a complete JSON array.
+- **Version query:** `pdf_extract_tables --version` prints only the CMake project version and a newline on stdout, then exits 0. No PDF is needed. This is not the JSON protocol version or an OCR model identifier.
 
-The command writes a JSON array to stdout and creates no intermediate files. If it extracts no tables, it prints `[]`. Results follow the source order, but `page` counts **only the pages the detector kept**. See the [schema](9_pdf_extract_tables_from_text_layer.md).
+### CPU and memory
 
-Check the exit status, not just the output file. If a page fails, the CLI prints no array. If writing to stdout fails, the file may contain only part of the array.
+Set `OMP_THREAD_LIMIT=1` **in the child environment before launch** to prevent Tesseract from starting additional OpenMP threads per worker. Without it, the OpenMP runtime defaults apply. The fast CLI disables internal OpenCV parallelism. With `2` workers, at most two pages run concurrently, each with a separate lazy `rus+eng` OCR engine. A single-page PDF uses one worker. Run one PDF at a time to avoid multiplying this cost.
 
-The CLI hides library diagnostics and reports fatal errors on stderr. Direct C++ calls do not hide diagnostics.
+This limits parallel work, not the total number of OS threads, CPU percentage or memory. Page images and OCR engines consume memory per active worker; results accumulate until output. Use external CPU/memory limits and a caller timeout if hard bounds are needed.
 
 ## Debug pipeline
 
@@ -104,7 +109,7 @@ Use a new workspace for each job. Debug mode renders pages again, adds a text la
 
 ## Positional command reference
 
-All input paths below are relative to the process working directory. File output directories are created as needed. PDF outputs retain the input filename; JSON outputs replace its extension with `.json`.
+Except for `pdf_extract_tables`, input paths below must be relative to the process working directory. File output directories are created as needed. PDF outputs retain the input filename; JSON outputs replace its extension with `.json`.
 
 | Command | Optional arguments | Default output directory |
 |---|---|---|
@@ -118,7 +123,7 @@ All input paths below are relative to the process working directory. File output
 | `pdf_extract_tables input.pdf` | workers (1–32; 2) | stdout only |
 | `pdf_extract_tables_debug input.pdf` | none | stage directories above |
 
-Legacy tools generally log progress to stdout and errors/warnings to stderr; only `pdf_extract_tables` promises an array on stdout. Wrong positional argument counts return 2; caught processing/validation exceptions return 1; success returns 0. For structured errors, configurable output destinations, and absolute paths use [protocol mode](3_cli_json_protocol.md), not log parsing.
+Legacy tools generally log progress to stdout and errors/warnings to stderr; only `pdf_extract_tables` promises an array on stdout. Wrong positional argument counts return 2; caught processing/validation exceptions return 1; success returns 0. For structured errors, configurable output destinations, and absolute paths across all tools use [protocol mode](3_cli_json_protocol.md), not log parsing.
 
 ## Calling C++ directly
 
@@ -154,7 +159,7 @@ int main() {
 
 To export the retained pages, call `write_result`, then flush the stream and check for errors. `write_result` uses the same JSON serializer as `pdf_extract_tables_from_text_layer`.
 
-File-based functions follow the CLI rules for relative paths and output directories. If your application already has page images in memory, use `text_layer_pdf::recognize_image` and `tables_to_json::extract_tables`. See [architecture and contracts](2_architecture.md).
+File-based functions follow the CLI rules for input paths and output directories. If your application already has page images in memory, use `text_layer_pdf::recognize_image` and `tables_to_json::extract_tables`. See [architecture and contracts](2_architecture.md).
 
 The headers expose internal helpers as well as entry points. The project does not guarantee a stable binary ABI.
 

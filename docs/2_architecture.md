@@ -81,7 +81,7 @@ Each tool writes a temporary file next to the destination. Once the file is comp
 
 `io::Temporary` tries to remove temporary files on normal exit or during exception handling. Cleanup never throws. This approach avoids exposing incomplete files but cannot guarantee data survives a crash or cleanup runs after a forced stop.
 
-Core file APIs throw exceptions. CLI adapters translate them into exit statuses. The fast CLI temporarily suppresses stderr; embedding applications calling the core directly do not get that wrapper behavior.
+Core file APIs throw exceptions. CLI adapters translate them into exit statuses. The fast CLI leaves diagnostics on stderr and configures OpenCV for serial operations before launching page workers. Calling `process_pdf` directly does not change global OpenCV settings. See [CPU and memory](1_build_and_usage.md#cpu-and-memory) for the OCR environment setting.
 
 The [JSON adapter](3_cli_json_protocol.md) wraps a legacy invocation in a child process with an invocation-specific working directory. It copies input, captures array output when needed, and reports absolute artifact paths. The caller owns workspace cleanup and process limits. The [PHP binding](https://github.com/mpa12/pdf-tables-to-json-php) adds workspace management, response validation, and timeout handling; it does not install or embed the C++ runtime.
 

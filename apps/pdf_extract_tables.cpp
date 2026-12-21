@@ -1,40 +1,21 @@
 #include "io/cli_integer.h"
 #include "io/cli_protocol.h"
 #include "pipeline/pdf_extract_tables.h"
-#include <fcntl.h>
-#include <unistd.h>
+#include <opencv2/core.hpp>
+#include <string_view>
 
 using namespace parsing::process_pdf;
 
-namespace {
-class SilenceDiagnostics {
-    int saved;
-
-  public:
-    SilenceDiagnostics() : saved(dup(STDERR_FILENO)) {
-        if (saved == -1) throw std::runtime_error("Cannot save stderr.");
-        const int sink = open("/dev/null", O_WRONLY);
-        if (sink == -1 || dup2(sink, STDERR_FILENO) == -1) {
-            if (sink != -1) close(sink);
-            close(saved);
-            throw std::runtime_error("Cannot suppress library diagnostics.");
-        }
-        close(sink);
-    }
-    ~SilenceDiagnostics() {
-        dup2(saved, STDERR_FILENO);
-        close(saved);
-    }
-    SilenceDiagnostics(const SilenceDiagnostics&) = delete;
-    SilenceDiagnostics& operator=(const SilenceDiagnostics&) = delete;
-};
-} // namespace
-
 int main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--version") {
+        std::cout << PDF_TOOLS_VERSION << std::endl;
+        return std::cout ? 0 : 1;
+    }
     const int protocol_status = parsing::cli::handle_request(argc, argv, "pdf_extract_tables");
     if (protocol_status != -1) return protocol_status;
     if (argc < 2 || argc > 3) {
-        std::cerr << "Usage: pdf_extract_tables documents/1.pdf [workers: 1..32, default 2]\n";
+        std::cerr << "Usage: pdf_extract_tables <input.pdf> [workers: 1..32, default 2]\n       "
+                     "pdf_extract_tables --version\n";
         return 2;
     }
     try {
@@ -43,11 +24,9 @@ int main(int argc, char** argv) {
             workers = parsing::cli::parse_unsigned_decimal<size_t>(
                 argv[2], "Worker count must be between 1 and 32.");
         }
-        ProcessingResult result;
-        {
-            SilenceDiagnostics silence;
-            result = process_pdf(argv[1], workers);
-        }
+        // Parallelize pages, not individual OpenCV operations within each worker.
+        cv::setNumThreads(1);
+        const auto result = process_pdf(argv[1], workers);
         write_result(std::cout, result);
         std::cout.flush();
         if (!std::cout) throw std::runtime_error("Cannot write JSON to stdout.");
