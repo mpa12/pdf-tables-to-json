@@ -31,7 +31,13 @@ A lower threshold removes more noise but can erase faint text and borders. A hig
 
 The output keeps all pages in order. The 300 DPI images determine the page sizes. Photos and gradients become black and white. Text layers, vector objects, links and forms no longer work as PDF elements.
 
-Fast mode always uses the default threshold before removing noise and straightening pages.
+## Fast pipeline
+
+Only `pdf_extract_tables` can switch methods. The standalone command and the debug pipeline still use the fixed threshold.
+
+The fast pipeline starts at 180. It samples the upper quartile of brightness in quarter-inch tiles, compares the 5th and 95th percentiles of those estimates and counts dark samples. A sustained horizontal stroke must be darker than the paper on both sides by at least 16 levels. On clean paper the stroke must also be too pale for the fixed threshold. On dark or uneven paper with substantial dark coverage, darker strokes can also trigger a second pass.
+
+That pass uses the local mean minus 14. Its odd window spans at least one eighth of an inch or twelve estimated stroke widths, whichever is larger. The local pass wins if its largest connected group has at least two reconstructed cells and more cells than the fixed result. For equal groups of two or more cells, [structural evidence](7_pdf_filter_table_pages.md#structural-evidence-in-the-fast-pipeline) can break the tie. All other ties keep the fixed result. This rejects isolated pale frames but can miss a genuine single-cell table, a steeply tilted rule or a faint vertical divider without horizontal evidence. More closed cells do not guarantee a better transcription.
 
 ## Errors and tests
 

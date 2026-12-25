@@ -69,3 +69,60 @@ TEST(TextCleaning, FindsOrdinaryAndMergedCells) {
 TEST(TextCleaning, FindsNoCellsOnBlankPages) {
     EXPECT_TRUE(find_cells(cv::Mat::zeros(900, 1200, CV_8UC1)).empty());
 }
+
+TEST(TextCleaning, FollowsVariableWidthWithoutCrossingWhiteGaps) {
+    for (int width : {1, 7}) {
+        SCOPED_TRACE(width);
+        cv::Mat geometry = cv::Mat::zeros(140, 180, CV_8U);
+        cv::rectangle(geometry, {21 - width, 10, width, 120}, 255, cv::FILLED);
+        cv::Mat gray = 255 - geometry;
+        const int fringe = width == 1 ? 1 : 4;
+        cv::rectangle(gray, {21, 40, fringe, 32}, 120, cv::FILLED);
+        cv::line(gray, {21 + fringe, 40}, {21 + fringe, 71}, 220);
+        // A pipe and decimal marks with a one-pixel gap from the rule.
+        cv::line(gray, {22, 80}, {22, 111}, 0);
+        cv::rectangle(gray, {22, 23, 3, 3}, 0, cv::FILLED);
+        // The detector can also report the pipe as a short segment.
+        cv::line(geometry, {22, 80}, {22, 111}, 255);
+        const auto mask = border_erase_mask(gray, geometry, {{20, 10, 140, 120}}, 300);
+        gray.setTo(255, mask);
+        EXPECT_EQ(cv::countNonZero(gray.col(20) != 255), 0);
+        EXPECT_EQ(cv::countNonZero(gray(cv::Rect(21, 40, 6, 32)) != 255), 0);
+        EXPECT_EQ(cv::countNonZero(gray != 255), 32 + 9);
+    }
+}
+
+TEST(TextCleaning, PreservesTouchingMinusAndAdjacentDigitsAndPunctuation) {
+    cv::Mat geometry = cv::Mat::zeros(120, 300, CV_8U);
+    cv::rectangle(geometry, {10, 10, 280, 100}, 255);
+    cv::Mat gray = 255 - geometry;
+    cv::line(gray, {10, 30}, {25, 30}, 0, 2);
+    cv::putText(gray, "1 -1.25,1", {10, 85}, cv::FONT_HERSHEY_SIMPLEX, 1, 0, 2);
+    cv::line(gray, {12, 65}, {12, 85}, 0);
+    const auto original = gray.clone();
+    const auto mask = border_erase_mask(gray, geometry, {{10, 10, 280, 100}}, 300);
+    gray.setTo(255, mask);
+    const cv::Rect inside(11, 11, 278, 98);
+    EXPECT_EQ(cv::norm(gray(inside), original(inside), cv::NORM_INF), 0);
+    EXPECT_EQ(cv::countNonZero((gray < 255) & geometry), 0);
+}
+
+TEST(TextCleaning, KeepsShortContactsBesideDamagedDividerAndJunction) {
+    for (int resolution : {150, 300, 600}) {
+        SCOPED_TRACE(resolution);
+        const int unit = std::max(1, resolution / 300);
+        cv::Mat geometry = cv::Mat::zeros(300, 360, CV_8U);
+        const std::vector<cv::Rect> cells{
+            {30, 30, 151, 121}, {180, 30, 151, 121}, {30, 150, 151, 121}, {180, 150, 151, 121}};
+        for (auto cell : cells) cv::rectangle(geometry, cell, 255);
+        cv::Mat ink = geometry.clone();
+        ink(cv::Rect(181, 60, 2 * unit, 60)).setTo(255);
+        ink(cv::Rect(180, 85, 2 * unit + 1, 2)).setTo(0);
+        cv::Mat gray = 255 - ink;
+        const cv::Rect contact(181, 189, 24, 3);
+        gray(contact).setTo(0);
+        const auto mask = border_erase_mask(gray, geometry, cells, resolution);
+        EXPECT_EQ(cv::countNonZero(ink & ~mask), 0);
+        EXPECT_EQ(cv::countNonZero(mask(contact)), 0);
+    }
+}

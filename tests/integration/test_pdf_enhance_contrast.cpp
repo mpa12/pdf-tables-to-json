@@ -29,6 +29,16 @@ class ContrastPdf : public testing::Test {
     }
 };
 
+TEST_F(ContrastPdf, RejectsUnrepresentablePageBeforePublication) {
+    Surface pdf(cairo_pdf_surface_create("large.pdf", 12000, 12000), cairo_surface_destroy);
+    cairo_surface_show_page(pdf.get());
+    cairo_surface_finish(pdf.get());
+    check_cairo(cairo_surface_status(pdf.get()));
+    EXPECT_THAT([] { process_pdf("large.pdf"); }, testing::ThrowsMessage<std::runtime_error>(
+                                                      testing::HasSubstr("raster dimensions")));
+    EXPECT_FALSE(fs::exists("output/contrast_docs/large.pdf"));
+}
+
 TEST_F(ContrastPdf, RejectsAbsoluteInputWithoutOutput) {
     ASSERT_TRUE(fs::is_regular_file(fs::current_path() / "fixture.pdf"))
         << "Absolute input fixture must exist";

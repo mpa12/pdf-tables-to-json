@@ -34,7 +34,7 @@ A page can contain several tables. The tool lists them from top to bottom. If tw
 
 No tables gives `[]`. A grid without readable text gives empty strings in its cells.
 
-Within each cell, spaces separate words and newlines separate lines. JSON escapes control characters. Values such as `0012` stay strings with their leading zeros. The tool does not correct OCR mistakes.
+Within each cell, spaces separate words and newlines separate lines. A thin minus just left of a digit string can share its line when their centers are close relative to the digit height. If OCR returns the sign and digits as separate words, the space stays in the output. JSON escapes control characters. Values such as `0012` stay strings with their leading zeros. The tool does not correct OCR mistakes.
 
 A merged cell appears once, in its first row. The output has no placeholders, coordinates, `rowspan` or `colspan`. Rows can have different lengths, so the same index may refer to different columns.
 
@@ -45,15 +45,56 @@ A merged cell appears once, in its first row. The output has no placeholders, co
 1. Render at 300 DPI and collect usable Poppler text boxes, or receive image/words directly from the fast OCR path.
 2. Detect rule geometry with the shared 2% minimum-projection policy and rasterize it into a mask.
 3. Repair narrowly constrained geometry defects before finding cells:
-   - Extend an axis-aligned rule tail toward an existing perpendicular rule only when source ink supports it, allowing bounded sub-point gaps. This is not global border closing.
+   - [Repair short gaps and junctions](#local-rule-repair) in the geometry mask. Do not close the whole mask or modify the source image.
    - Remove a thin crossing scratch only when neighboring thicker rules and dangling ends provide geometric evidence that it is not a real column divider.
 4. Identify closed interior regions, requiring minimum dimensions and at least 85% occupancy of their bounding rectangle. Smooth narrow border notches in the already-enclosed region silhouette, within the 2-point geometry tolerance. Wide cutouts and nonrectangular spans remain invalid.
 5. Require a convex, approximately axis-aligned four-corner outline. If coarse contour simplification displaces a corner, retry with finer precision rather than relaxing alignment.
-6. Group cells sharing an enclosing contour. Convert boundary centers to PDF points and merge nearby coordinates within 2 points.
+6. Group cells sharing an enclosing contour. Convert boundary centers to PDF points and [index each group separately](#logical-cell-ranges).
 7. Assign each word once to the cell with greatest positive intersection area. Words outside all cells are omitted with a warning.
 8. Group cells by their top boundary, sort each row left-to-right, and format each cell's words into lines.
 
+### Logical cell ranges
+
+`reconstruct_grid` calls `index_cells` for each enclosing contour. `GridCell::range` stores the zero-based `row` and `column` and the positive `rowspan` and `colspan`. The covered columns are `[column, column + colspan)`, not the positions of strings in a JSON row. For example, a header above three unequal columns spans three columns even if it is empty. A divider must appear in at least one confirmed cell boundary to count. The algorithm does not infer hidden dividers from text.
+
+For each axis, neighboring contour boxes can overlap slightly at tilted or thick rules. The logical end may move to the neighboring start if the sides share more than 2 points on the other axis, the overlap is at most 4 points (two edge tolerances) and it covers less than half of either cell on that axis. Physical boxes never move.
+
+Sorted sides can follow gradual drift in steps of at most 2 PDF points. A cluster stops before the opposite side of any cell that starts in it. This preserves narrow cells that passed contour validation. Each side keeps its cluster index. Export still uses `grid_edges` with its original 2-point limit from the first coordinate in each cluster.
+
+A row sweep checks for overlapping column intervals without allocating a dense matrix. Cells ending at a row boundary leave before new cells enter. Gaps are allowed. Nonfinite coordinates, nonpositive dimensions or overlapping logical ranges leave the whole group's `range` unset. Other groups are independent. Word assignment and JSON export still use the original geometry and ordering, even for an inconsistent group.
+
+`bounds` stores the physical border centers in PDF points. `interior` is the original contour rectangle in page pixels. In the fast pipeline, `ocr_bounds` records the source pixels used by the selected OCR attempt, before any retry padding or scaling. It stays empty when OCR is skipped, including cells read from native text. None of these fields are serialized.
+
+### Local rule repair
+
+[Rule repair](../src/tables/rule_repair.cpp) works in both directions after deskewing. It accepts only axis-aligned segments. The shared line detector and rasterizer do not join gaps.
+
+- At a T junction, short ink islands can support an extension up to 6 PDF points. No continuous blank run may exceed half a point and the total missing length may not exceed 2 points. The perpendicular rule must continue on both sides.
+- For a blank break between two fragments, require open tips, similar widths (at most a factor of two), matching centerlines within half the thinner stroke or one pixel, and perpendicular edges connected by an existing opposite side. The gap must fit within both 2 points and one eighth of the measured span. A missing crossing can be repaired in both directions.
+- A blank T ending needs a divider that already crosses two separated rules. A broken corner needs two tips near the same intersection and a surviving path around the other three sides. A full missing divider has no pair of tips to join.
+
 The tool finds cells before it reads text. It cannot infer a table from spaces or fill in missing columns from values. It can repair some gaps in the grid, but not every damaged border.
+
+## Borderless tables (test-only experiment)
+
+[`experimental::borderless`](../src/tables/borderless.h) is built only with tests. No installed command calls it. It takes `page_words(page)` and a ruled `Grid` populated by `assign_words` in the same PDF point frame. It returns a combined grid for `export_grid`. Pass an empty grid to measure text geometry alone. The function neither renders the page nor runs OCR.
+
+1. `make_lines` groups words by center and height. Require a common vertical overlap of 35% of the line height. Split fields at gaps of at least one line height.
+2. Group consecutive lines with the same field count, similar height and regular pitch. Require at least two columns and three data rows, excluding an optional all-text header. A clear strip at least 60% of the first line height must separate each pair of columns across all rows.
+3. Each column must repeat a left, right, center or decimal position within 45% of a line height. Decimal positions are estimates from ASCII word widths, not glyph coordinates. `ColumnProfile` checks data types without changing values. A leading index, trailing integer or trailing identifier alone does not count as evidence. Reject unknown or mixed types, long fields and dotted leaders.
+4. Place virtual edges halfway through the shared gaps. Keep the original words, leave pixel interiors empty and use `index_cells` for logical ranges. An overlapping ruled group takes priority unless it matches exactly the interior rows and columns of the candidate by logical position and word boxes. In that case replace the fragment instead of exporting it twice.
+
+### Measurement and limits
+
+Run `ctest --test-dir /build -R '^borderless' -V` in the Docker build image. The [corpus test](../tests/e2e/test_borderless_corpus.cpp) generates 18 single-page PDFs with Cairo and uses Poppler, the text-only detector and the standard JSON writer. Only an exact match of the page and all cell strings counts as a true positive. A wrong table counts as an extra prediction and leaves the reference unmatched.
+
+On these fixtures: **7 TP, 0 FP, 2 FN** (precision 7/7, recall 7/9). Five positives reuse one layout with different rules or scales. The nine negatives cover prose, lists, parallel columns, contents with and without leaders, headings, captions, isolated numbers and a blank page. The [integration test](../tests/integration/test_borderless_pdf.cpp) separately checks the combined grid for all five rule variants and a complete ruled table.
+
+The missed examples are an all-text table and a table with two data rows. Empty or wrapped cells, close columns, irregular spacing and adjacent text with the same field count can also break detection. Repeated numeric lists or aligned dates can resemble tables. This small synthetic suite is not an estimate of accuracy on real documents.
+
+### Possible integration (not enabled)
+
+Start with a default-off library option. Reuse native words already read under the document lock. Before discarding a page with no ruled table, try the detector only if the text layer is usable and the coordinate frame is unchanged. Skip ruled pages initially to avoid extra work. Keep virtual cells out of OCR and pass accepted groups to the existing ordered export and retained-page numbering. Mixed pages and partial grids need separate validation before enabling the combined path.
 
 ## Limitations and diagnostics
 

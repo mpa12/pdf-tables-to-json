@@ -202,13 +202,14 @@ bool duplicate(const Segment& a, const Segment& b) {
 } // namespace
 
 Result detect(const cv::Mat& image, Options options) {
-    if (image.empty() || image.type() != CV_8UC3 || !std::isfinite(options.minimum_fraction) ||
-        options.minimum_fraction <= 0 || options.minimum_fraction > 1) {
+    if (image.empty() || (image.type() != CV_8UC3 && image.type() != CV_8UC1) ||
+        !std::isfinite(options.minimum_fraction) || options.minimum_fraction <= 0 ||
+        options.minimum_fraction > 1) {
         throw std::invalid_argument(
-            "Line detection requires a BGR image and a fraction in (0, 1].");
+            "Line detection requires an 8-bit grayscale or BGR image and a fraction in (0, 1].");
     }
-    cv::Mat gray, ink;
-    cv::cvtColor(image, gray, cv::COLOR_BGR2GRAY);
+    cv::Mat gray = image, ink;
+    if (image.type() != CV_8UC1) cv::cvtColor(image, gray, cv::COLOR_BGR2GRAY);
     cv::threshold(gray, ink, 200, 255, cv::THRESH_BINARY_INV);
     Result result;
     for (bool horizontal : {true, false}) axis_segments(ink, horizontal, options, result);

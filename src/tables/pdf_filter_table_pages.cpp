@@ -1,3 +1,4 @@
+#include "pdf/render.h"
 #include "io/files.h"
 #include "tables/pdf_filter_table_pages.h"
 
@@ -5,7 +6,10 @@ namespace parsing::detect_tables_pdf {
 
 bool has_table(const cv::Mat& image) {
     const auto detected = line_detection::detect(image, {minimum_fraction, true});
-    const cv::Mat mask = line_detection::rasterize(detected, image.size());
+    return has_table_mask(line_detection::rasterize(detected, image.size()));
+}
+
+bool has_table_mask(const cv::Mat& mask) {
     // A closed frame has an interior contour. Unlike a bounding box, this does
     // not turn four disconnected lines or a three-sided frame into a table.
     std::vector<std::vector<cv::Point>> contours;
@@ -67,7 +71,7 @@ void process_pdf(const fs::path& input) {
         for (int index = 0; index < document->pages(); ++index) {
             std::unique_ptr<poppler::page> page(document->create_page(index));
             if (!page) throw std::runtime_error("Cannot load page " + std::to_string(index + 1));
-            poppler::image rendered = renderer.render_page(page.get(), dpi, dpi);
+            poppler::image rendered = pdf::render(renderer, *page, dpi);
             if (!rendered.is_valid() || rendered.format() != poppler::image::format_bgr24) {
                 throw std::runtime_error("Cannot render page " + std::to_string(index + 1));
             }

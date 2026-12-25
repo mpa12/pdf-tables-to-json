@@ -20,13 +20,13 @@ CLI entry points do not own image algorithms. Tests include headers and link the
 
 `parsing::process_pdf::process_pdf(input, workers)` opens the PDF and reserves one result per page. It starts up to `min(workers, page_count)` tasks. Each task atomically claims a page and follows these steps:
 
-1. Render once through Poppler at 300 DPI into an owned BGR image.
-2. Apply global contrast thresholding; convert the binary grayscale result back to BGR.
-3. Remove small connected components.
-4. Estimate skew and rotate onto an expanded white canvas when necessary.
-5. Check whether a closed rectangular ruled region exists; discard other pages.
-6. Initialize/reuse a worker-local Russian/English LSTM OCR engine and obtain words with coordinates.
-7. Detect/export cells using the image and OCR word boxes.
+1. Check the cropped page dimensions before rendering once at 300 DPI. Reject nonpositive dimensions and sizes that exceed signed integer limits for pixel counts or padded RGB row widths. This is not a memory budget.
+2. Convert the borrowed BGR render to an owned grayscale image before releasing the Poppler page and lock. Do not retain a view of the render. Start with a threshold of 180. [Check for faint rules and uneven paper](4_pdf_enhance_contrast.md#fast-pipeline) before trying a local mean threshold.
+3. Denoise and deskew each candidate, then check its line mask for a closed rectangle. Apply [local repairs](9_pdf_extract_tables_from_text_layer.md#local-rule-repair) before cell discovery. Pages without a closed rectangle have a [limited second chance](7_pdf_filter_table_pages.md#relationship-to-extraction). Compare connected groups of enclosed cells and use [line connectivity](7_pdf_filter_table_pages.md#structural-evidence-in-the-fast-pipeline) to resolve multi-cell ties.
+4. Reuse the selected grid, including its [logical cell ranges](9_pdf_extract_tables_from_text_layer.md#logical-cell-ranges). After [table-based deskewing](6_pdf_deskew_and_pdf_highlight_lines.md#fast-pipeline), apply the same affine transform to the grayscale source and PDF word boxes. Reuse the aligned grayscale image for structure checks and OCR.
+5. Only for pages with cells, reopen the page under the document lock to read word boxes without rendering again. Transform the boxes if needed and assign words by greatest overlap. Keep them if their boxes cover at least 95% of the dark pixels in the cell and pass the overlap and character checks. A short, detached horizontal stroke just left of the text can be a missing sign. Send that cell to OCR even when the stroke accounts for less than 5% of the ink. A plausible but incorrect text layer can still pass, including wrong digits inside a word box.
+6. Run worker-local Russian/English OCR only in cells that need it. Start with the denoised image. If a cell looks blank, check the original for pale text away from borders. Choose the [segmentation mode](8_pdf_add_text_layer.md#cell-layout) from the cleaned ink and [retry doubtful cells](8_pdf_add_text_layer.md#selective-cell-retries) at most twice. Accept recovered pale text only at a mean OCR confidence of 80 or higher.
+7. Export the same grid, including empty cells. No outside text is recognized.
 
 A mutex lets only one worker access the Poppler document at a time. Workers can process images and run OCR in parallel. Each has its own OCR engine.
 
@@ -54,9 +54,9 @@ The shared detector header is [`src/image/line_detection.h`](../src/image/line_d
 
 - Deskewing and red-line visualization use 10% minimum projections.
 - Table-page detection, OCR cell discovery, and export use 2%.
-- OCR selectively expands an erasure mask; export performs restricted grid repairs. Neither changes the shared detector contract.
+- OCR [checks local ink along cell edges](8_pdf_add_text_layer.md#border-profiles) to adjust a provisional erasure margin. Export performs restricted grid repairs. Neither changes the shared detector contract.
 
-Pass BGR page images (`CV_8UC3`) to the image functions. `remove_low_contrast` returns a single-channel binary image. Convert it back to BGR before the next stage.
+The standalone tools normally use BGR (`CV_8UC3`). The fast pipeline keeps thresholded pages single-channel (`CV_8UC1`) through denoising, alignment, line detection and rule repair. It releases the geometry and erasure masks before OCR. See the [performance measurements](13_performance.md).
 
 Cells, masks, and `Word` boxes all use the top-left corner as the origin. Cells and masks use pixels. OCR and export use PDF points for word boxes: `points = pixels * 72 / dpi`. At 300 DPI, 100 pixels equal 24 points.
 

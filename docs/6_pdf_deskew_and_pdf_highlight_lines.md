@@ -40,6 +40,20 @@ The tool leaves the page angle unchanged if no lines qualify for a vote or if th
 
 For larger corrections, the tool rotates the page with an affine transform and cubic interpolation. Positive angles rotate the page counterclockwise. The canvas expands to keep all four corners, and the tool fills the new margins with white.
 
+## Fast pipeline
+
+`pdf_extract_tables` uses `find_table_alignment`, not the standalone tool's majority rule. It starts with the same fitted strokes. It skips the pair search outside the range of 5–1,024 strokes.
+
+On dense scans, short separators can fall below the detector length limit. The pipeline first checks the more numerous axis. At least five strokes and 90% of that axis must lie within 0.4° of its mean. At least three of these strokes must also show ink extending across the stroke at two distances based on its thickness. This is a proxy for short junctions, not proof of enclosed cells. If these conditions hold, the pipeline uses the mean of the agreeing strokes without mixing axes. This preserves a consistent direction even on slightly sheared scans.
+
+Otherwise, horizontal and vertical strokes support each other only where their spans meet within a stroke-width allowance and their correction angles differ by less than 0.25°. Each crossing contributes less as the disagreement grows. A stroke needs more than one full crossing's worth of support.
+
+The vote weight is projected length times the square root of crossing support. Around the weighted median, the pipeline requires at least five strokes within 0.25°, at least two on each axis and at least 75% of the weight. It uses their weighted mean. Both paths ignore corrections below 0.04°. A tilted grid can outweigh unrelated page markings. Comparable grids at conflicting angles can prevent rotation. This is one page transform, not independent rectification of each table. Short or fragmented grids may not provide enough evidence.
+
+The pipeline detects lines and reconstructs cells after rotation. It maps Poppler boxes from points to pixel edges, accounts for the half-pixel offset to OpenCV centers, and maps the enclosing rectangle back to points. This includes the translation onto the expanded canvas. The rectangle can grow because Poppler supplies axis-aligned bounds, not glyph outlines. The usual cell overlap and ink checks still decide whether to reuse the text or run OCR.
+
+There is no automatic perspective correction. Even with four known corners, a second resampling can change thin rules and character shapes. A quadrilateral alone does not establish that the original grid was rectangular or determine its aspect ratio.
+
 ## Red-line diagnostics
 
 `pdf_highlight_lines` draws detector centerlines in red using their average thickness and the same 10% length policy. It does not expand the drawing to include all neighboring ink. Antialiased edges may remain visible, and short separators may not be highlighted.

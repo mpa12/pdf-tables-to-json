@@ -24,7 +24,8 @@ Use a relative input path. The tool writes `output/denoise_docs/input.pdf` and n
 Header: [`src/pdf/pdf_denoise.h`](../src/pdf/pdf_denoise.h).
 
 - `parsing::denoise_pdf::process_pdf(input, max_area = 4, threshold = 245)` writes the raster PDF.
-- `remove_noise(image, max_area = 4, threshold = 245)` returns a cleaned BGR copy.
+- `remove_noise(image, max_area = 4, threshold = 245)` returns a cleaned copy and leaves the input unchanged.
+- `remove_noise_in_place` uses the same component rules on a writable grayscale or BGR buffer. The fast pipeline owns the thresholded buffer and does not need a copy.
 - `validate_options(max_area, threshold)` checks the same bounds used by the transform.
 
 ## Algorithm

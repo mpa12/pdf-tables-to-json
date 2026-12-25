@@ -31,7 +31,9 @@ One matching rectangle keeps the whole page, even if the rectangle is tilted. Di
 
 ## Relationship to extraction
 
-`pdf_extract_tables` calls `has_table` and skips OCR on pages that fail the check. `pdf_extract_tables_debug` writes the selected pages to a PDF, then runs OCR and export on that file.
+`pdf_extract_tables` first checks the same line mask. If no rectangle qualifies, it tries local repair only for candidates with at most 512 segments, at least five axis-aligned segments and at least two in each direction. This bounds the extra work on noisy pages. The repaired mask must pass `has_table_mask` and yield at least two cells sharing an enclosing contour. A single recovered frame is not enough. Rejected candidates never reach OCR.
+
+This fallback uses the existing render and detection results. It does not change `pdf_filter_table_pages` or the selection stage of `pdf_extract_tables_debug`. The debug pipeline can therefore miss a page recovered by the fast path.
 
 Both pipelines number the pages they keep, starting at 1. If the detector keeps only source pages 3 and 7, their JSON `page` values are 1 and 2.
 
@@ -39,6 +41,18 @@ Detection and export use different checks. A decorative border or tilted frame c
 
 - In detection and debug mode, `hasTables` means the detector kept at least one page.
 - In `pdf_extract_tables` and `pdf_extract_tables_from_text_layer`, `hasTables` means the output array contains at least one table.
+
+## Structural evidence in the fast pipeline
+
+The [structure analyzer](../src/tables/table_structure.cpp) reuses the deskewed axis-aligned segments and the sides of enclosed cells from the repaired mask. It snaps coordinates within the export grid tolerance (2 PDF points). It splits overlapping sides at their endpoints and uses a sweep over active horizontal spans to find vertical crossings. This avoids comparing every pair of lines. Connected components of the resulting graph are candidates. A face comes from reconstruction, not from a guessed bounding box.
+
+- A turn with two perpendicular arms is an L, a three-arm junction is a T and a four-arm crossing is an X. One arm marks a loose end. Straight subdivisions do not count as corners.
+- A shared section has two incident cell faces. Sections without a face contribute to the open fraction by length. A coordinate repeats at two or more junctions; three or more give evidence of an aligned row or column. Spacing need not be uniform.
+- Support is the fraction of line length backed by source ink within the masked tolerance band. It uses the detector's dark threshold or the local contrast test for pale strokes. A repaired gap can close a face without adding ink. The nearest page margin is measured in PDF points.
+
+A **strong** component has a shared section, a T or X, and an aligned row or column. More length must be supported than unsupported, and more must border cells than remain open. No weighted score is fitted. Other components with faces are **ambiguous**, except for outlines close to all four page edges within the grid tolerance. Those and components without faces are **unlikely**. A ruled stamp can have exactly the same geometry as a table. These labels describe evidence, not probabilities.
+
+When the fixed and local passes tie on the largest group of two or more cells, the local pass wins only if it alone has a strong component. Otherwise the previous choice stands. No label rejects a page or removes a cell. `measure_pdf` exposes the chosen pass (`adaptive`) and its `components` in `PageMetrics` for retained pages. Ordinary extraction only builds graphs to resolve ties. Neither the output JSON nor the standalone detector includes these diagnostics.
 
 ## Limitations and errors
 

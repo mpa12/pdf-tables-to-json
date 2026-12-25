@@ -22,6 +22,7 @@ namespace parsing::detect_tables_pdf {
 namespace fs = std::filesystem;
 constexpr double dpi = 300.0;
 constexpr double minimum_fraction = 0.02;
+bool has_table_mask(const cv::Mat& mask);
 bool has_table(const cv::Mat& image);
 using pdf::append_page;
 using pdf::check_cairo;

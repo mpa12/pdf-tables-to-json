@@ -1,3 +1,4 @@
+#include "ocr/column_profile.h"
 #include "ocr/pdf_add_text_layer.h"
 #include "support/working_directory.h"
 #include <cairo/cairo-pdf.h>
@@ -5,6 +6,7 @@
 #include <gtest/gtest.h>
 #include <fstream>
 #include <iterator>
+#include <sstream>
 #include <memory>
 
 using namespace parsing::text_layer_pdf;
@@ -214,3 +216,198 @@ TEST_F(TextLayerPdf, RejectsOverwrite) {
     EXPECT_EQ(std::string(std::istreambuf_iterator<char>(file), {}), sentinel);
 }
 } // namespace
+
+TEST(TextLayerImage, RecognizesOutlinedNumberBesideEmptyRuledCell) {
+    cv::Mat page(500, 900, CV_8UC3, cv::Scalar::all(255));
+    cv::rectangle(page, {80, 120, 740, 200}, cv::Scalar::all(0), 5, cv::LINE_AA);
+    cv::line(page, {450, 120}, {450, 319}, cv::Scalar::all(0), 1, cv::LINE_AA);
+    cv::putText(page, "12345", {105, 240}, cv::FONT_HERSHEY_SIMPLEX, 2, cv::Scalar::all(0), 3);
+    const auto original = page.clone();
+    tesseract::TessBaseAPI engine;
+    ASSERT_EQ(engine.Init(nullptr, "eng", tesseract::OEM_LSTM_ONLY), 0);
+    const auto words = recognize_image(page, engine);
+    ASSERT_EQ(words.size(), 1u);
+    EXPECT_EQ(words.front().text, "12345");
+    EXPECT_EQ(cv::norm(page, original, cv::NORM_INF), 0);
+}
+
+TEST(TextLayerImage, ReadsDigitsAfterCleaningUnevenBrokenBorderAtMultipleResolutions) {
+    tesseract::TessBaseAPI engine;
+    ASSERT_EQ(engine.Init(nullptr, "eng", tesseract::OEM_LSTM_ONLY), 0);
+    const cv::Rect cell(35, 35, 430, 200);
+    cv::Mat geometry = cv::Mat::zeros(270, 500, CV_8U);
+    cv::rectangle(geometry, cell, 255);
+    for (int resolution : {150, 300, 600}) {
+        SCOPED_TRACE(resolution);
+        cv::Mat gray = 255 - geometry;
+        const int width = resolution == 600 ? 5 : 3;
+        gray(cv::Rect(35, 75, width, 100)).setTo(0);
+        gray(cv::Rect(35, 108, width, 3)).setTo(255);
+        cv::putText(gray, "12345", {82, 155}, cv::FONT_HERSHEY_SIMPLEX, 2, 0, 3);
+        gray.setTo(255, border_erase_mask(gray, geometry, {cell}, resolution));
+        const auto words = recognize_cells(gray, {{cell, false}}, engine, resolution);
+        ASSERT_EQ(words.size(), 1u);
+        EXPECT_EQ(words.front().text, "12345");
+    }
+}
+
+TEST(TextLayerImage, RetriesAmbiguousGlyphAndPreservesPageOffsets) {
+    tesseract::TessBaseAPI engine;
+    ASSERT_EQ(engine.Init(nullptr, "rus+eng", tesseract::OEM_LSTM_ONLY), 0);
+    engine.SetPageSegMode(tesseract::PSM_SPARSE_TEXT);
+    const cv::Rect cell(50, 20, 820, 240);
+    for (const std::string label : {"", "Ж", "1", "-", "123,45", "25.12.2025", "AB-1234", "Москва",
+                                    "Цена товара", "Первая строка\nВторая строка",
+                                    "Описание товара и условия\nхранения на складе\nдо конца года",
+                                    "мелкий текст", "Цена Price"}) {
+        for (int size : {28, 36, 44}) {
+            SCOPED_TRACE(testing::Message() << label << ": " << size);
+            const int height = label == "мелкий текст" ? size / 2 : size;
+            cv::Mat page(280, 900, CV_8UC4, cv::Scalar::all(255));
+            SurfaceOwner surface(cairo_image_surface_create_for_data(page.data, CAIRO_FORMAT_RGB24,
+                                                                     page.cols, page.rows,
+                                                                     page.step),
+                                 cairo_surface_destroy);
+            ContextOwner cr(cairo_create(surface.get()), cairo_destroy);
+            cairo_select_font_face(cr.get(), "DejaVu Sans", CAIRO_FONT_SLANT_NORMAL,
+                                   CAIRO_FONT_WEIGHT_NORMAL);
+            cairo_set_font_size(cr.get(), height);
+            std::istringstream lines(label);
+            int y = 85;
+            for (std::string line; std::getline(lines, line);) {
+                cairo_move_to(cr.get(), 110, y);
+                cairo_show_text(cr.get(), line.c_str());
+                y += int(height * 1.4);
+            }
+            cairo_surface_flush(surface.get());
+            cv::Mat gray;
+            cv::cvtColor(page, gray, cv::COLOR_BGRA2GRAY);
+            cv::threshold(gray, gray, 180, 255, cv::THRESH_BINARY);
+            size_t calls;
+            const auto words = recognize_cells(gray, {{cell, false}}, engine, dpi, calls);
+            // The bilingual models give the small isolated glyph low confidence.
+            if (label == "Ж" && size == 28)
+                EXPECT_EQ(calls, 2u);
+            else
+                EXPECT_EQ(calls, label.empty() ? 0u : 1u);
+            EXPECT_EQ(engine.GetPageSegMode(), tesseract::PSM_SPARSE_TEXT);
+            std::string actual;
+            for (const auto& word : words) {
+                if (!actual.empty()) actual += ' ';
+                actual += word.text;
+            }
+            auto expected = label;
+            std::replace(expected.begin(), expected.end(), '\n', ' ');
+            // An isolated Cyrillic letter is ambiguous with the bilingual models.
+            if (label == "Ж")
+                EXPECT_FALSE(actual.empty());
+            else
+                EXPECT_EQ(actual, expected);
+            if (label == "1" || label == "-") {
+                ASSERT_EQ(words.size(), 1u);
+                const auto ink = cv::boundingRect(gray < 225);
+                EXPECT_NEAR(words.front().left, ink.x * 72.0 / dpi, 1);
+                EXPECT_NEAR(words.front().top, ink.y * 72.0 / dpi, 1);
+            }
+        }
+    }
+}
+
+class CellRecognition : public testing::Test {
+  protected:
+    tesseract::TessBaseAPI engine;
+    void SetUp() override {
+        ASSERT_EQ(engine.Init(nullptr, "eng", tesseract::OEM_LSTM_ONLY), 0);
+        engine.SetPageSegMode(tesseract::PSM_SPARSE_TEXT);
+    }
+};
+
+TEST_F(CellRecognition, RecoversSmallDigitsFromGrayAndStopsAfterTwoRetries) {
+    cv::Mat gray(150, 360, CV_8U, cv::Scalar(255));
+    const cv::Rect cell(80, 40, 220, 90);
+    cv::putText(gray, "12345", {130, 90}, cv::FONT_HERSHEY_SIMPLEX, 0.65, 0, 1, cv::LINE_AA);
+    const auto ink = cv::boundingRect(gray < 225);
+    cv::Mat degraded = gray.clone();
+    // Simulate connected strokes after thresholding, keeping the same ink extent.
+    degraded(ink).setTo(0);
+    CellStats stats;
+    cv::Rect crop;
+    const auto words = recognize_cells(degraded, gray, {{cell, true, &crop}}, engine, dpi, stats);
+    EXPECT_EQ(crop & cell, crop);
+    EXPECT_EQ(crop & ink, ink);
+    EXPECT_LT(crop.area(), cell.area());
+    EXPECT_EQ(stats.calls, 3u);
+    EXPECT_EQ(stats.retries, 2u);
+    EXPECT_EQ(stats.retried_cells, 1u);
+    EXPECT_EQ(engine.GetPageSegMode(), tesseract::PSM_SPARSE_TEXT);
+    ASSERT_EQ(words.size(), 1u);
+    EXPECT_EQ(words.front().text, "12345");
+    EXPECT_NEAR(words.front().left, ink.x * 72.0 / dpi, 1);
+    EXPECT_NEAR(words.front().top, ink.y * 72.0 / dpi, 1);
+    EXPECT_NEAR(words.front().right, ink.br().x * 72.0 / dpi, 1);
+    EXPECT_NEAR(words.front().bottom, ink.br().y * 72.0 / dpi, 1);
+}
+
+TEST_F(CellRecognition, UsesOnlyConfidentFirstPassVotesAndRestoresEngine) {
+    ASSERT_TRUE(engine.SetVariable("tessedit_char_whitelist", "0123456789-"));
+    cv::Mat gray(300, 360, CV_8U, cv::Scalar(255));
+    ColumnProfile profile;
+    std::vector<CellRegion> cells;
+    for (int i = 0; i < 3; ++i) {
+        cv::putText(gray, "12345", {80, 65 + i * 100}, cv::FONT_HERSHEY_SIMPLEX, 1.3, 0, 2,
+                    cv::LINE_AA);
+        cells.push_back({{0, i * 100, 360, 100}, false, nullptr, &profile, size_t(i)});
+    }
+    CellStats stats;
+    const auto words = recognize_cells(gray, gray, cells, engine, dpi, stats);
+    ASSERT_EQ(words.size(), 3u);
+    EXPECT_EQ(profile.type(), Content::Integer);
+    EXPECT_EQ(engine.GetPageSegMode(), tesseract::PSM_SPARSE_TEXT);
+    EXPECT_STREQ(engine.GetStringVariable("tessedit_char_whitelist"), "0123456789-");
+}
+
+TEST_F(CellRecognition, RequiresImageAgreementToRetryAnAmbiguousNumber) {
+    ColumnProfile profile;
+    profile.observe("145", 1);
+    profile.observe("456", 2);
+    const cv::Rect cell(0, 0, 360, 100);
+    for (const auto& [cleaned, original, scale] :
+         std::vector<std::tuple<std::string, std::string, double>>{{"1234S", "12345", 0.7},
+                                                                   {"123B5", "12385", 1.6}}) {
+        // Simulate a glyph distorted in the binary pass but clear in the gray crop.
+        cv::Mat binary(cell.size(), CV_8U, cv::Scalar(255)), gray = binary.clone();
+        cv::putText(binary, cleaned, {60, 65}, cv::FONT_HERSHEY_SIMPLEX, scale, 0, 2, cv::LINE_AA);
+        cv::putText(gray, original, {60, 65}, cv::FONT_HERSHEY_SIMPLEX, scale, 0, 2, cv::LINE_AA);
+        CellStats stats;
+        const auto words = recognize_cells(binary, gray, {{cell, false, nullptr, &profile, 3}},
+                                           engine, dpi, stats);
+        ASSERT_EQ(words.size(), 1u);
+        EXPECT_EQ(words.front().text, original);
+        EXPECT_EQ(stats.retries, 2u);
+        EXPECT_EQ(engine.GetPageSegMode(), tesseract::PSM_SPARSE_TEXT);
+        EXPECT_STREQ(engine.GetStringVariable("tessedit_char_whitelist"), "");
+    }
+}
+
+TEST_F(CellRecognition, SharedPageMatchesIndependentRectanglesAndSkipsBlankCells) {
+    cv::Mat storage(340, 900, CV_8U, cv::Scalar(255));
+    auto page = storage(cv::Rect(13, 9, 831, 316));
+    const std::vector<CellRegion> cells{
+        {{10, 10, 380, 120}, false}, {{410, 10, 380, 120}, false}, {{410, 160, 380, 120}, false}};
+    cv::putText(page, "12345", {40, 90}, cv::FONT_HERSHEY_SIMPLEX, 2, 0, 3);
+    cv::putText(page, "67890", {445, 240}, cv::FONT_HERSHEY_SIMPLEX, 2, 0, 3);
+    CellStats stats;
+    const auto batch = recognize_cells(page, page, cells, engine, dpi, stats);
+    ASSERT_EQ(batch.size(), 2u);
+    EXPECT_EQ(stats.calls - stats.retries, 2u);
+    for (size_t i = 0; i < batch.size(); ++i) {
+        const auto single = recognize_cells(page, {cells[i * 2]}, engine, dpi);
+        ASSERT_EQ(single.size(), 1u);
+        EXPECT_EQ(batch[i].text, single[0].text);
+        EXPECT_EQ(batch[i].left, single[0].left);
+        EXPECT_EQ(batch[i].top, single[0].top);
+        EXPECT_EQ(batch[i].right, single[0].right);
+        EXPECT_EQ(batch[i].bottom, single[0].bottom);
+    }
+    EXPECT_EQ(engine.GetPageSegMode(), tesseract::PSM_SPARSE_TEXT);
+}

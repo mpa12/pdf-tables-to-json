@@ -1,3 +1,4 @@
+#include "pdf/render.h"
 #include "io/files.h"
 #include "pdf/pdf_highlight_lines.h"
 
@@ -37,7 +38,7 @@ void process_pdf(const fs::path& input) {
             if (!page) {
                 throw std::runtime_error("Cannot load page " + std::to_string(index + 1));
             }
-            poppler::image rendered = renderer.render_page(page.get(), dpi, dpi);
+            poppler::image rendered = pdf::render(renderer, *page, dpi);
             if (!rendered.is_valid() || rendered.format() != poppler::image::format_bgr24) {
                 throw std::runtime_error("Cannot render page " + std::to_string(index + 1));
             }

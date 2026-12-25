@@ -1,6 +1,8 @@
 # pdf-tables-to-json
 
-Extract tables with visible cell borders from PDFs and save them as JSON. The C++ library and CLI process pages in parallel and use OCR to read Russian and English text from scans.
+Extract tables with visible cell borders from PDFs and save them as JSON. The fast pipeline uses existing PDF words where they cover the visible text. It runs Russian and English OCR on the remaining cells. Workers process pages in parallel and return tables in document order.
+
+Cells are strings, including numbers with leading zeros. Empty cells stay `""`. Merged cells can make rows different lengths. The `page` field counts retained pages, starting at 1. A closed frame can look like a table. The installed tools do not detect borderless tables. Check critical values against the page: neither OCR nor text-layer checks guarantee correct digits. See [quality checks](docs/12_quality.md) and [local performance measurements](docs/13_performance.md).
 
 For PHP or Laravel, see the [PHP client](https://github.com/mpa12/pdf-tables-to-json-php).
 

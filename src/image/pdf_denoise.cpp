@@ -9,10 +9,10 @@ void validate_options(int max_area, int threshold) {
     }
 }
 
-cv::Mat remove_noise(const cv::Mat& image, int max_area, int threshold) {
+void remove_noise_in_place(cv::Mat& image, int max_area, int threshold) {
     validate_options(max_area, threshold);
-    cv::Mat gray, foreground, labels, stats, centroids;
-    cv::cvtColor(image, gray, cv::COLOR_BGR2GRAY);
+    cv::Mat gray = image, foreground, labels, stats, centroids;
+    if (image.type() != CV_8UC1) cv::cvtColor(image, gray, cv::COLOR_BGR2GRAY);
     // Include pale edges in each component so removed specks leave no dark halo.
     cv::compare(gray, threshold, foreground, cv::CMP_LT);
     const int count =
@@ -41,14 +41,20 @@ cv::Mat remove_noise(const cv::Mat& image, int max_area, int threshold) {
             remove[label] = 1;
         }
     }
-    cv::Mat result = image.clone();
+    // Reuse the component mask for both grayscale and color images.
     for (int y = 0; y < image.rows; ++y) {
         const auto* row_labels = labels.ptr<int>(y);
-        auto* row = result.ptr<cv::Vec3b>(y);
+        auto* row = foreground.ptr<uchar>(y);
         for (int x = 0; x < image.cols; ++x) {
-            if (remove[row_labels[x]]) row[x] = cv::Vec3b(255, 255, 255);
+            row[x] = remove[row_labels[x]];
         }
     }
+    image.setTo(cv::Scalar::all(255), foreground);
+}
+
+cv::Mat remove_noise(const cv::Mat& image, int max_area, int threshold) {
+    cv::Mat result = image.clone();
+    remove_noise_in_place(result, max_area, threshold);
     return result;
 }
 

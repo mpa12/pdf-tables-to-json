@@ -17,6 +17,7 @@ The library uses visible cell borders to find tables in PDFs. It reads Russian a
 | 9 | [Table export](9_pdf_extract_tables_from_text_layer.md) | Reconstruct cells and understand the output schema |
 | 10 | [Contributing](10_contributing.md) | Set up development, run checks, and prepare pull requests |
 | 11 | [Debian packaging](11_packaging.md) | Build, install, and distribute native Debian packages |
+| 12 | [Quality measurements](12_quality.md) | Compare extractions with a baseline or reviewed labels and measure processing costs |
 
 For PHP and Laravel integration, see the [PHP binding](https://github.com/mpa12/pdf-tables-to-json-php).
 

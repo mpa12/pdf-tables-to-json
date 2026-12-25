@@ -1,4 +1,8 @@
+#include "pdf/render.h"
 #include "io/files.h"
+#include <map>
+#include <limits>
+#include <tuple>
 #include "tables/pdf_extract_tables_from_text_layer.h"
 
 namespace parsing::tables_to_json {
@@ -10,8 +14,20 @@ std::vector<TextLine> make_lines(std::vector<Word> words) {
     for (auto& word : words) {
         const double center = (word.top + word.bottom) / 2;
         const double height = word.bottom - word.top;
-        if (lines.empty() ||
-            center - lines.back().center > 0.45 * std::min(height, lines.back().height)) {
+        // A thin leading minus can sit just off the center of the digit box.
+        const auto signed_number = [](const Word& sign, const Word& digits) {
+            const double h = digits.bottom - digits.top;
+            const double gap = digits.left - sign.right;
+            return (sign.text == "-" || sign.text == "−") && gap >= 0 && gap < h &&
+                   sign.bottom - sign.top < 0.5 * h &&
+                   digits.text.find_first_of("0123456789") == 0 &&
+                   std::abs(sign.top + sign.bottom - digits.top - digits.bottom) <= 0.6 * h;
+        };
+        const bool beside_sign = !lines.empty() && lines.back().words.size() == 1 &&
+                                 (signed_number(word, lines.back().words.front()) ||
+                                  signed_number(lines.back().words.front(), word));
+        if (lines.empty() || (!beside_sign && center - lines.back().center >
+                                                  0.45 * std::min(height, lines.back().height))) {
             lines.push_back({center, height, {}});
         }
         auto& line = lines.back();
@@ -26,6 +42,58 @@ std::vector<TextLine> make_lines(std::vector<Word> words) {
     return lines;
 }
 
+namespace {
+struct Boundary {
+    double position, limit;
+    size_t* index;
+};
+
+// Bounding boxes of neighboring contours can overlap at a tilted or thick rule.
+// Trim only the logical end, never the physical box used by OCR and export.
+void index_axis(std::vector<Boundary>& edges, const std::vector<GridCell>& group, bool horizontal) {
+    std::vector<size_t> starts;
+    for (size_t i = 0; i < edges.size(); i += 2) starts.push_back(i);
+    const auto by_position = [&](size_t i, size_t j) {
+        return edges[i].position < edges[j].position;
+    };
+    std::sort(starts.begin(), starts.end(), by_position);
+    for (size_t i = 1; i < edges.size(); i += 2) {
+        const auto& a = group[i / 2].bounds;
+        const double end = edges[i].position;
+        auto first = std::lower_bound(starts.begin(), starts.end(), end - 2 * grid_tolerance,
+                                      [&](size_t j, double p) { return edges[j].position < p; });
+        for (; first != starts.end() && edges[*first].position < end; ++first) {
+            const auto& b = group[*first / 2].bounds;
+            const double start = edges[*first].position;
+            const double overlap = end - start;
+            const double width =
+                horizontal ? std::min(a.width, b.width) : std::min(a.height, b.height);
+            if (2 * overlap >= width) continue;
+            const double shared = horizontal ? std::min(a.br().y, b.br().y) - std::max(a.y, b.y)
+                                             : std::min(a.br().x, b.br().x) - std::max(a.x, b.x);
+            if (shared <= grid_tolerance) continue;
+            edges[i].position = edges[i - 1].limit = start;
+            break;
+        }
+    }
+    std::sort(edges.begin(), edges.end(),
+              [](const Boundary& a, const Boundary& b) { return a.position < b.position; });
+    // Follow gradual drift only up to the nearest opposite side. Never merge
+    // both boundaries of a confirmed narrow cell, even through a chain of offsets.
+    size_t index = 0;
+    double stop = edges.front().limit, previous = edges.front().position;
+    for (auto& edge : edges) {
+        if (edge.position - previous > grid_tolerance || edge.position >= stop) {
+            ++index;
+            stop = edge.limit;
+        }
+        stop = std::min(stop, edge.limit);
+        *edge.index = index;
+        previous = edge.position;
+    }
+}
+} // namespace
+
 std::vector<double> grid_edges(std::vector<double> edges) {
     std::sort(edges.begin(), edges.end());
     std::vector<double> result;
@@ -39,6 +107,63 @@ std::vector<double> grid_edges(std::vector<double> edges) {
         i = end;
     }
     return result;
+}
+
+void index_cells(std::vector<GridCell>& group) {
+    if (group.empty()) return;
+    for (auto& cell : group) cell.range.reset();
+    std::vector<CellRange> ranges(group.size());
+    std::vector<Boundary> xs, ys;
+    const double inf = std::numeric_limits<double>::infinity();
+    for (size_t i = 0; i < group.size(); ++i) {
+        const auto& b = group[i].bounds;
+        const auto end = b.br();
+        if (!std::isfinite(b.x) || !std::isfinite(b.y) || !std::isfinite(end.x) ||
+            !std::isfinite(end.y) || !(end.x > b.x && end.y > b.y))
+            return;
+        auto& r = ranges[i];
+        xs.push_back({b.x, end.x, &r.column});
+        xs.push_back({end.x, inf, &r.colspan});
+        ys.push_back({b.y, end.y, &r.row});
+        ys.push_back({end.y, inf, &r.rowspan});
+    }
+    index_axis(xs, group, true);
+    index_axis(ys, group, false);
+    // Sweep half-open rectangles. End events precede starts at shared borders.
+    // Until validation succeeds the span fields hold exclusive end indices.
+    struct Event {
+        size_t row;
+        bool start;
+        const CellRange* range;
+    };
+    std::vector<Event> events;
+    for (const auto& r : ranges) {
+        if (r.column >= r.colspan || r.row >= r.rowspan) return;
+        events.push_back({r.row, true, &r});
+        events.push_back({r.rowspan, false, &r});
+    }
+    std::sort(events.begin(), events.end(), [](const Event& a, const Event& b) {
+        return std::tie(a.row, a.start) < std::tie(b.row, b.start);
+    });
+    std::map<size_t, size_t> active;
+    for (const auto& event : events) {
+        const auto& r = *event.range;
+        if (!event.start) {
+            active.erase(r.column);
+            continue;
+        }
+        auto next = active.lower_bound(r.column);
+        if ((next != active.end() && next->first < r.colspan) ||
+            (next != active.begin() && std::prev(next)->second > r.column))
+            return;
+        active.emplace_hint(next, r.column, r.colspan);
+    }
+    for (size_t i = 0; i < group.size(); ++i) {
+        auto& r = ranges[i];
+        r.rowspan -= r.row;
+        r.colspan -= r.column;
+        group[i].range = r;
+    }
 }
 
 std::string cell_text(std::vector<Word> words) {
@@ -137,54 +262,6 @@ void remove_crossing_scratches(cv::Mat& mask, double scale) {
         }
 }
 
-// Recover a scanned rule's short, fragmented tail at a T junction. Long-run
-// detection omits the tiny ink islands after a scan break. Extend only toward
-// an existing perpendicular rule, with source ink supporting the entire tail
-// apart from sub-point gaps. Do not close the mask or infer rules from text.
-void restore_rule_junctions(cv::Mat& mask, const cv::Mat& image,
-                            const line_detection::Result& detected, double scale) {
-    cv::Mat gray;
-    cv::cvtColor(image, gray, cv::COLOR_BGR2GRAY);
-    const int gap_limit = static_cast<int>(std::floor(0.5 / scale));
-    const int missing_limit = static_cast<int>(std::floor(grid_tolerance / scale));
-    const int reach = static_cast<int>(std::floor(6 / scale));
-    if (gap_limit < 1) return;
-    const cv::Rect frame(0, 0, mask.cols, mask.rows);
-    const cv::Mat original = mask.clone();
-    for (const auto& segment : detected.segments) {
-        if (segment.angle != 0) continue;
-        const cv::Point along = segment.horizontal ? cv::Point(1, 0) : cv::Point(0, 1);
-        const cv::Point across(-along.y, along.x);
-        for (int end : {0, 2}) {
-            const auto& e = segment.endpoints;
-            const cv::Point start(cvRound(e[end]), cvRound(e[end + 1]));
-            const cv::Point direction = along * (end == 0 ? -1 : 1);
-            int gap = 0, missing = 0;
-            for (int distance = 1; distance <= reach; ++distance) {
-                const cv::Point p = start + direction * distance;
-                if (!frame.contains(p)) break;
-                if (gray.at<uchar>(p) >= 200) {
-                    ++gap;
-                    ++missing;
-                } else
-                    gap = 0;
-                if (gap > gap_limit || missing > missing_limit) break;
-                // A genuine crossing rule must continue on both sides, not
-                // merely be another fragment of the same horizontal stroke.
-                bool crossing = true;
-                for (int sign : {-1, 1})
-                    for (int d = 1; d <= 2 * missing_limit; ++d) {
-                        const cv::Point q = p + across * (sign * d);
-                        if (!frame.contains(q) || !original.at<uchar>(q)) crossing = false;
-                    }
-                if (!crossing) continue;
-                cv::line(mask, start, p, cv::Scalar(255), 1);
-                break;
-            }
-        }
-    }
-}
-
 // Closed holes in the explicitly rasterized line geometry are actual cells, including
 // rectangular spans. The enclosing contour groups connected ruled tables.
 // Never fall back to whitespace-derived rows when rules are missing/broken.
@@ -192,6 +269,13 @@ std::vector<Table> extract_tables(const std::vector<Word>& words, const cv::Mat&
                                   ExtractionStats* stats) {
     const auto detected = line_detection::detect(image, {0.02, true});
     cv::Mat mask = line_detection::rasterize(detected, image.size());
+    auto groups = reconstruct_grid(image, detected, mask, dpi);
+    assign_words(groups, words, stats);
+    return export_grid(std::move(groups));
+}
+
+Grid reconstruct_grid(const cv::Mat& image, const line_detection::Result& detected, cv::Mat& mask,
+                      double dpi) {
     restore_rule_junctions(mask, image, detected, 72.0 / dpi);
     remove_crossing_scratches(mask, 72.0 / dpi);
     std::vector<std::vector<cv::Point>> contours;
@@ -275,8 +359,14 @@ std::vector<Table> extract_tables(const std::vector<Word>& words, const cv::Mat&
         groups[hierarchy[i][3]].push_back(
             {{left_edge * scale, top_edge * scale, (right_edge - left_edge) * scale,
               (bottom_edge - top_edge) * scale},
+             bounds,
              {}});
     }
+    for (auto& group : groups) index_cells(group);
+    return groups;
+}
+
+void assign_words(Grid& groups, const std::vector<Word>& words, ExtractionStats* stats) {
     // Assign each box once, by greatest overlap with a detected cell. This also
     // tolerates OCR boxes that extend slightly across a rule; no text is split.
     size_t assigned = 0;
@@ -298,6 +388,9 @@ std::vector<Table> extract_tables(const std::vector<Word>& words, const cv::Mat&
         }
     }
     if (stats) stats->omitted_words = words.size() - assigned;
+}
+
+std::vector<Table> export_grid(Grid groups) {
     std::vector<std::pair<cv::Point2d, Table>> ordered;
     for (auto& group : groups) {
         if (group.empty()) continue;
@@ -346,11 +439,17 @@ std::vector<Table> extract_page(poppler::page& page, ExtractionStats* stats, boo
     renderer.set_image_format(poppler::image::format_bgr24);
     renderer.set_render_hint(poppler::page_renderer::antialiasing, true);
     renderer.set_render_hint(poppler::page_renderer::text_antialiasing, true);
-    auto rendered = renderer.render_page(&page, render_dpi, render_dpi);
+    auto rendered = pdf::render(renderer, page, render_dpi);
     if (!rendered.is_valid() || rendered.format() != poppler::image::format_bgr24)
         throw std::runtime_error("Cannot render PDF page.");
     cv::Mat image(rendered.height(), rendered.width(), CV_8UC3, rendered.data(),
                   rendered.bytes_per_row());
+    const auto words = page_words(page);
+    if (has_text) *has_text = !words.empty();
+    return extract_tables(words, image, render_dpi, stats);
+}
+
+std::vector<Word> page_words(poppler::page& page) {
     std::vector<Word> words;
     for (const auto& box : page.text_list()) {
         const auto rect = box.bbox();
@@ -363,8 +462,7 @@ std::vector<Table> extract_page(poppler::page& page, ExtractionStats* stats, boo
             continue;
         words.push_back({rect.left(), rect.top(), rect.right(), rect.bottom(), std::move(text)});
     }
-    if (has_text) *has_text = !words.empty();
-    return extract_tables(words, image, render_dpi, stats);
+    return words;
 }
 
 std::string json_string(const std::string& value) {
