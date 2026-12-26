@@ -7,6 +7,10 @@
 #include <memory>
 #include <vector>
 
+namespace parsing::debug {
+struct CellTrace;
+}
+
 namespace parsing::text_layer_pdf {
 constexpr int dpi = pdf::default_dpi;
 
@@ -28,7 +32,7 @@ class WorkerOcr {
 [[nodiscard]] std::vector<tables_to_json::Word>
 recognize_image(const cv::Mat& bgr, tesseract::TessBaseAPI& ocr, int image_dpi = dpi);
 class ColumnProfile;
-// Both optional pointers borrow stable, caller-owned storage for this call only.
+// Optional pointers borrow stable, caller-owned storage for this call only.
 // A profile is shared by cells in one column and may already contain native votes.
 struct CellRegion {
     cv::Rect bounds;
@@ -36,6 +40,7 @@ struct CellRegion {
     cv::Rect* ocr_bounds = nullptr; // Optional output in page pixels, valid during this call.
     ColumnProfile* profile = nullptr;
     size_t row = 0;
+    debug::CellTrace* trace = nullptr;
 };
 struct CellStats {
     size_t calls = 0;

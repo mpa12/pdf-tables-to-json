@@ -6,7 +6,7 @@
 
 For local development, start with the [Docker build and checks](10_contributing.md). The native commands below describe the underlying toolchain. You need C++17 and CMake 3.16 or later. CMake uses pkg-config to find OpenCV, Poppler C++, Cairo, Tesseract and Leptonica. It also looks for nlohmann JSON and threads.
 
-The tools target Linux. They use POSIX APIs to start child processes and `/proc/self/exe` to find executables in protocol and debug modes.
+The tools target Linux. They use POSIX APIs to start child processes and `/proc/self/exe` to find executables in protocol and legacy debug modes.
 
 On Debian, the project uses these packages:
 
@@ -35,7 +35,7 @@ cmake --install build --prefix "$HOME/.local"
 The installer provides executables, not a C++ SDK. It does not install headers or export CMake targets.
 
 - **OCR:** Install models for the languages you request. The Dockerfile pins Russian and English `tessdata_best` models. Other versions may produce different text.
-- **Text layers and debugging:** Put `qpdf` on `PATH` for `pdf_add_text_layer` and `pdf_extract_tables_debug`. The in-memory `pdf_extract_tables` pipeline does not run `qpdf`.
+- **Text layers and legacy debugging:** Put `qpdf` on `PATH` for `pdf_add_text_layer` and `pdf_extract_tables_debug --legacy`. Fast extraction and its default debug trace do not run `qpdf`.
 
 ## Native Debian package
 
@@ -92,7 +92,95 @@ This limits parallel work, not the total number of OS threads, CPU percentage or
 ./build/bin/pdf_extract_tables_debug input.pdf
 ```
 
-This invokes adjacent executables, without a shell or PATH lookup, in this order:
+This runs the same extraction as `pdf_extract_tables input.pdf 1`, including OCR and export in memory. It writes 19 PDFs and two JSON files to `output/debug/input/`. It writes nothing to stdout on success. The directory name comes from the input filename without its last extension. For example, `documents/1.pdf` uses `output/debug/1/`.
+
+| File | What to check |
+|---|---|
+| `01_grayscale.pdf` | Original 300 DPI grayscale render |
+| `02_binary.pdf` | Fixed threshold before noise removal |
+| `03_adaptive_binary.pdf` | Adaptive threshold before noise removal, or a page marked `skipped`. The label identifies the selected candidate. |
+| `04_denoised.pdf` | Selected image after noise removal, before rotation |
+| `05_deskew.pdf` | Aligned image at its actual size, with the angle in degrees or `no rotation` |
+
+Each PDF has one page per source page in order, even when no tables are found. Read the label below the image for the source page number. A selected threshold does not mean the page contains a table.
+
+Files 06–11 show the selected grid over the aligned grayscale source, before OCR removes borders. The footer says which threshold won and whether the page was kept. A rejected page can still show lines. A kept page can have no exportable cells.
+
+| File | Color and label key |
+|---|---|
+| `06_detected_lines.pdf` | Red horizontal lines, blue vertical lines and orange slanted lines. Green dots mark crossings supported by the detected segments and image, not projected extensions. |
+| `07_repaired_lines.pdf` | Blue line pixels stayed in the mask. Repair added green pixels and removed red pixels. If repair was skipped, blue shows the original mask. |
+| `08_detected_tables.pdf` | Each outline and light fill marks a table. The footer lists the table ID, logical dimensions when known, physical cell count and available structure rating (`strong`, `ambiguous` or `unlikely`). |
+| `09_table_rows.pdf` | Colors change between logical rows. Look for `R1`, `R2` and other labels on the left. A range such as `R2–R4` marks a single cell spanning three rows. |
+| `10_table_columns.pdf` | Colors change between logical columns. Look for `C1`, `C2` and column ranges at the top. |
+| `11_table_cells.pdf` | Neighboring cells have different fills. `R3C2` starts at row 3, column 2. A purple outline marks a merged cell: `2×3` means two rows by three columns. A dashed red outline means no reliable index. |
+
+Table IDs (`T1`, `T2`, …) restart on each page and stay the same across the table views. Row and column numbers start at 1 in each table. Counts use the ends of the known ranges, not the number of cells in the first row. The views do not fill holes or divide merged cells. Labels move or disappear when they would cover text or cross a border. Zoom in to inspect narrow cells and single-pixel repairs.
+
+Files 12–18 show how the extractor read each cell. Match `T1 R3C2` to table 1, row 3, column 2 in files 08–11. If the grid has no reliable logical index, `P3` means the third physical cell in that table, ordered by top edge and then left edge. It does not imply a column number. The IDs include cells that never entered the OCR queue.
+
+| File | What to check |
+|---|---|
+| `12_removed_borders.pdf` | Red marks the exact pixels selected for erasure on the aligned grayscale image. This mask can differ from the repaired lines in file 07. |
+| `13_cleaned.pdf` | The prepared first-pass image, with borders removed and any pale text recovered. No labels cover the pixels. |
+| `14_text_source.pdf` | Green: accepted PDF text. Blue: OCR, including pale adaptive input. Orange: OCR after successful pale-text recovery. Gray: skipped, with the reason. A red outline means PDF words were present but rejected, not simply missing. |
+| `15_ocr_regions.pdf` | Solid blue outlines show the first recognition rectangles, not the winning retry crops. Labels name the segmentation mode: block, line, word or character. Dashed gray outlines mark skipped cells. |
+| `16_ocr_result.pdf` | The first reading in a separate grid, before retries. A red outline marks an empty OCR reading or a failed confidence check. Rejected text stays visible. |
+| `17_ocr_confidence.pdf` | Green: 90 or higher. Yellow: 75 to below 90. Orange: 50 to below 75. Red: below 50. Blue: PDF text. Gray: skipped. A purple `?` means OCR ran but returned no usable word confidence. |
+| `18_ocr_retries.pdf` | Gray: no retry. Green: a retry changed the reading. Yellow: a retry confirmed it. Orange: alternatives were discarded. Numbers show attempt order and `*` marks the selected attempt, even if it failed the final check. Red outlines mark doubtful, rejected or missing results. |
+
+File 17 uses the arithmetic mean of available first-pass word confidences, giving each word equal weight. The label rounds down. This is not the internal candidate score, which also considers ink coverage and other evidence. A changed reading is not necessarily better. Compare files 13, 16 and 18 before trusting a change.
+
+Pages without cells are marked `skipped`. If there are cells but none need recognition, the views still show their sources and skip reasons. Diagnostics never request extra OCR attempts.
+
+| File | What to check |
+|---|---|
+| `19_final_result.pdf` | Final values on a clean page. Gray rules follow the actual aligned cells, including spans and empty cells. DejaVu Sans text shrinks to fit and stays clipped inside the cell. The footer identifies the source page and says when nothing was exported. |
+| `report.json` | [Page, table, cell and OCR details](#debug-report), including alternatives that did not reach the result. |
+| `20_result.json` | The ordinary table array from this run. With the same models and one worker, compare it directly with fast stdout, including the final newline. No tables gives `[]`. |
+
+**Keep these files private.** They can contain sensitive document images, text and discarded OCR readings. Use a relative input path and a private working directory. The command refuses an existing run directory, even if empty, and symlinks at any level of the output path. Two inputs with the same stem need separate runs. After an error, the directory and completed diagnostics may remain. Check the exit status and look for `20_result.json`: the command publishes it last, only after it has checked the other files. Do not reuse a failed run directory.
+
+### Debug report
+
+`report.json` is a separate JSON object, not a protocol response. Its `pages` array follows source order. The top-level fields describe this run:
+
+| Field | Meaning |
+|---|---|
+| `input`, `sourcePages`, `retainedPages` | Filename without directories, total source pages and pages kept by selection. A kept page can export nothing. |
+| `exportedTables`, `exportedCells` | Objects in `20_result.json` and the sum of their actual row lengths. Empty strings count once. No span expansion or padding. |
+| `detectedCells` | Physical cells before text decisions and export. |
+| `nativeCells`, `ocrCells`, `skippedCells` | Cells using PDF words, cells sent to OCR at least once, and all other cells. These add up to `detectedCells`. OCR can still return no accepted text. |
+| `skippedEmpty` | Cells skipped after failed ink recovery or an empty layout. This does not include cells outside the page. |
+| `recoveredPaleCells`, `recognizedPaleCells` | Cells where recovery restored ink before layout, and pale regions with accepted words after clipping. Adaptive preparation can flag pale ink without recovery. These counters can overlap. |
+| `ocrCalls`, `ocrRetries`, `retriedCells` | All OCR attempts, extra attempts after the first, and distinct cells tried again. `ocrCalls - ocrRetries` equals `ocrCells`. |
+| `changedRetryCells` | Cells where the selected retry passed the confidence check and its nonempty raw text differed from the first reading, before clipping. Not a count of corrections. |
+| `elapsedMs` | Wall time in milliseconds from opening the trace through PDF publication, including extraction and writing page details. Excludes finishing the JSON files. |
+
+All rectangles use `{x, y, width, height}` in **aligned page pixels**, with the origin at the top left, x to the right and y down. Cell borders may fall between pixels. The PDF footer is outside this frame. No retry padding or magnification is included.
+
+- **Page:** `sourcePage` starts at 1. `retainedPage` is null for a rejected page; otherwise it counts kept pages from 1, just like `page` in the result. `status` is `rejected`, `retainedEmpty` or `exported`. `gridMethod` is `fixed` or `adaptive`, even for rejected pages. `adaptiveEvaluated` and `reconstructed` say whether the adaptive candidate was tried and the selected mask went through grid reconstruction. `rotationDegrees` is the applied angle (0 for none). `alignedSize` gives pixel `width` and `height` at `dpi`. `tables` lists physical groups.
+- **Table:** `id` matches file 08. `rows` and `columns` use known range ends or null if unknown. `physicalCells` counts entries in `cells`. `structure` is `strong`, `ambiguous`, `unlikely` or null. `exportIndex` is the **zero-based index in the whole result array**, or null for an omitted group. It need not match the table ID.
+- **Cell:** `id` matches the overlays within its table. `row` and `column` start at 1. `rowspan` and `colspan` count logical positions. All four are null when there is no reliable range. `bounds` gives the physical box. `exportPosition` is `[rowIndex, valueIndex]`, both **zero-based** inside the exported table. `finalText` is that exact string after word assignment and line grouping. Both fields are null for omitted cells; an exported empty cell has `finalText: ""`.
+- **Source:** `source` is `native`, `ocr` or `skipped`. `nativeRejected` means PDF words were present but failed a check. `nativeRejectionReason` is null otherwise. Possible reasons are `noInk`, `replacementCharacter`, `invalidBox`, `outsideCell`, `wordWithoutInk`, `overlappingWords`, `uncoveredInk` and `detachedSign`. `recovered` marks successful pale recovery; `pale` marks the pale confidence check.
+- **Reading:** `outcome` distinguishes `native`, `accepted`, `outside`, `recoveryFailed`, `emptyLayout`, `noWords`, `belowConfidence` and `clipped`. `accepted` is true for native text or OCR that contributed words after clipping. `chosenAttempt` indexes `attempts` from **zero**, even for a rejected winner. File 18 numbers the same attempts from 1. Without OCR, the index is null and the array is empty.
+- **Attempt:** `mode` is the segmentation mode, `preparation` is `cleaned`, `gray` or `otsu`, and `crop` is the source rectangle. `rawText` joins the candidate words with spaces. Each item in `words` has `text`, `bounds` and `confidence` (null if unavailable). `displayConfidence` is the unrounded mean used by file 17, or null without valid values. `score` is the internal candidate score. `doubtful` and `belowConfidence` record the quality checks. `retryReason` is null on the first attempt, then `doubtful` or `column`.
+
+**Synthetic example.** Suppose a blank page precedes a table with a two-column heading. The first cell below it spans two rows. The last row has only one value:
+
+```json
+[{"page": 1, "table": [["Итого"], ["A", "001"], ["002"]]}]
+```
+
+In the report, source page 1 has `retainedPage: null`. Source page 2 has `retainedPage: 1`. Table `T1` has `exportIndex: 0`. Its `R3C2` has `row: 3`, `column: 2`, `exportPosition: [2, 0]` and `finalText: "002"`. The first value in a ragged row is not necessarily in logical column 1.
+
+### Legacy debug pipeline
+
+```sh
+./build/bin/pdf_extract_tables_debug --legacy input.pdf
+```
+
+This is also the mode used by version 1 of the JSON protocol. It invokes adjacent executables, without a shell or PATH lookup, in this order:
 
 1. `pdf_enhance_contrast` → `output/contrast_docs/input.pdf`
 2. `pdf_denoise` → `output/denoise_docs/input.pdf`
@@ -105,11 +193,11 @@ Before starting, the command checks all six output paths and helper programs. It
 
 If step 4 finds no tables, the command succeeds without saving a filtered PDF or running OCR and export. The pipeline does not draw red lines.
 
-Use a new workspace for each job. Debug mode renders pages again, adds a text layer and reads words back from the PDF. These steps can change the OCR results compared with fast mode.
+Use a new workspace for each job. Legacy debug mode renders pages again, adds a text layer and reads words back from the PDF. These steps can change the OCR results compared with fast mode.
 
 ## Positional command reference
 
-Except for `pdf_extract_tables`, input paths below must be relative to the process working directory. File output directories are created as needed. PDF outputs retain the input filename; JSON outputs replace its extension with `.json`.
+Except for `pdf_extract_tables`, input paths below must be relative to the process working directory. File output directories are created as needed. Except for the trace files above, PDF outputs retain the input filename; JSON outputs replace its extension with `.json`.
 
 | Command | Optional arguments | Default output directory |
 |---|---|---|
@@ -121,7 +209,8 @@ Except for `pdf_extract_tables`, input paths below must be relative to the proce
 | `pdf_add_text_layer input.pdf` | languages (`rus+eng`) | `output/text_layer_docs` |
 | `pdf_extract_tables_from_text_layer input.pdf` | none | `output/json_docs` |
 | `pdf_extract_tables input.pdf` | workers (1–32; 2) | stdout only |
-| `pdf_extract_tables_debug input.pdf` | none | stage directories above |
+| `pdf_extract_tables_debug input.pdf` | none | `output/debug/input/` |
+| `pdf_extract_tables_debug --legacy input.pdf` | none | legacy stage directories above |
 
 Legacy tools generally log progress to stdout and errors/warnings to stderr; only `pdf_extract_tables` promises an array on stdout. Wrong positional argument counts return 2; caught processing/validation exceptions return 1; success returns 0. For structured errors, configurable output destinations, and absolute paths across all tools use [protocol mode](3_cli_json_protocol.md), not log parsing.
 

@@ -6,6 +6,11 @@
 #include <mutex>
 #include <vector>
 
+namespace parsing::debug {
+class PageObserver;
+struct CellTrace;
+} // namespace parsing::debug
+
 namespace parsing::text_layer_pdf {
 class WorkerOcr;
 }
@@ -27,8 +32,13 @@ class DocumentReader {
 // Only reuse native words supported by this cell's ink. The page and clipped
 // region use aligned pixels at default DPI; the word boxes use PDF points.
 [[nodiscard]] bool native_text_covers_ink(const tables_to_json::GridCell& cell,
-                                          const cv::Rect& region, const cv::Mat& gray);
+                                          const cv::Rect& region, const cv::Mat& gray,
+                                          debug::CellTrace* trace = nullptr);
 
 [[nodiscard]] PageResult process_page(DocumentReader& reader, int index,
-                                      text_layer_pdf::WorkerOcr& ocr, PageMetrics* metrics);
+                                      text_layer_pdf::WorkerOcr& ocr, PageMetrics* metrics,
+                                      debug::PageObserver* observer = nullptr);
+[[nodiscard]] ProcessingResult process_with_observer(const fs::path& input,
+                                                     debug::PageObserver& observer,
+                                                     std::vector<PageMetrics>* pages = nullptr);
 } // namespace parsing::process_pdf::detail

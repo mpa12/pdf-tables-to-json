@@ -53,14 +53,17 @@ foreach(name rotate_pdf red_lines_pdf detect_tables_pdf)
 endforeach()
 add_tool(pdf_extract_tables_from_text_layer tables_to_json tables src/tables/rule_repair.cpp src/tables/table_structure.cpp)
 target_link_libraries(tables_to_json_core PUBLIC line_detection pdf_render)
-add_library(cell_recognition src/ocr/cell_recognition.cpp src/ocr/border_cleanup.cpp
+add_library(cell_recognition src/ocr/cell_recognition.cpp src/ocr/border_cleanup.cpp src/debug/ocr_trace.cpp
     src/ocr/cell_layout.cpp src/ocr/cell_quality.cpp src/ocr/column_profile.cpp src/ocr/tesseract_utils.cpp)
 target_include_directories(cell_recognition PUBLIC src)
 target_link_libraries(cell_recognition PUBLIC tables_to_json_core PkgConfig::OCR)
 add_tool(pdf_add_text_layer text_layer_pdf ocr)
 target_link_libraries(text_layer_pdf_core PUBLIC cell_recognition PRIVATE pdf_render)
 find_package(Threads REQUIRED)
-add_tool(pdf_extract_tables_debug process_pdf_debug pipeline)
+add_tool(pdf_extract_tables_debug process_pdf_debug pipeline src/debug/trace_pdf.cpp
+    src/debug/stage_pdf.cpp src/debug/geometry_pdf.cpp src/debug/table_overlay.cpp
+    src/debug/ocr_pdf.cpp src/debug/ocr_labels.cpp src/debug/report.cpp src/debug/final_pdf.cpp)
+target_link_libraries(process_pdf_debug_core PUBLIC process_pdf_core PRIVATE raster_writer)
 add_tool(pdf_extract_tables process_pdf pipeline src/pipeline/page_processing.cpp
     src/pipeline/grid_selection.cpp src/image/binarization.cpp)
 target_compile_definitions(pdf_extract_tables PRIVATE PDF_TOOLS_VERSION="${PROJECT_VERSION}")

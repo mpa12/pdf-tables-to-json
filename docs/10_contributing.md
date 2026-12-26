@@ -128,7 +128,7 @@ Preserve these public contracts:
 - Fast processing writes a JSON array to stdout, creates no intermediate files, and preserves source-page order. JSON `page` is the retained-page index, not the original PDF page number.
 - File-oriented tools do not overwrite existing outputs. Positional file tools require relative inputs. The fast CLI also accepts absolute inputs. Protocol paths are absolute.
 - OCR words and images must use the same transformed coordinate frame and DPI. OCR engines are worker-local, never shared concurrently.
-- Fast and debug pipelines share algorithms but need not produce identical OCR text.
+- The default debug trace must preserve the one-worker fast result. Legacy debug mode can produce different OCR text.
 
 Before adding an operation or option, read the [architecture](2_architecture.md) and [protocol contract](3_cli_json_protocol.md). Update these parts together:
 

@@ -421,9 +421,17 @@ void assign_words(Grid& groups, const std::vector<Word>& words, ExtractionStats*
     if (stats) stats->omitted_words = words.size() - assigned;
 }
 
-std::vector<Table> export_grid(Grid groups) {
-    std::vector<std::pair<cv::Point2d, Table>> ordered;
-    for (auto& group : groups) {
+namespace {
+std::vector<Table> export_grid_impl(Grid& groups, ExportMap* mapping) {
+    struct Entry {
+        cv::Point2d origin;
+        Table table;
+        size_t index;
+    };
+    std::vector<Entry> ordered;
+    ExportMap layouts;
+    for (size_t g = 0; g < groups.size(); ++g) {
+        auto& group = groups[g];
         if (group.empty()) continue;
         std::vector<double> xs, ys;
         for (const auto& cell : group) {
@@ -446,23 +454,38 @@ std::vector<Table> export_grid(Grid groups) {
             if (row < rows.size()) rows[row].push_back(&cell);
         }
         Table table;
+        if (mapping) layouts.push_back({g, {}});
         for (auto& cells : rows) {
             if (cells.empty()) continue;
             std::sort(cells.begin(), cells.end(), [](const GridCell* a, const GridCell* b) {
                 return a->bounds.x < b->bounds.x;
             });
+            if (mapping) layouts.back().rows.emplace_back(cells.begin(), cells.end());
             std::vector<std::string> row;
             for (auto* cell : cells) row.push_back(cell_text(std::move(cell->words)));
             table.push_back(std::move(row));
         }
-        ordered.emplace_back(cv::Point2d(xs.front(), ys.front()), std::move(table));
+        ordered.push_back({{xs.front(), ys.front()}, std::move(table), ordered.size()});
     }
     std::sort(ordered.begin(), ordered.end(), [](const auto& a, const auto& b) {
-        return a.first.y == b.first.y ? a.first.x < b.first.x : a.first.y < b.first.y;
+        return std::tie(a.origin.y, a.origin.x) < std::tie(b.origin.y, b.origin.x);
     });
     std::vector<Table> tables;
-    for (auto& entry : ordered) tables.push_back(std::move(entry.second));
+    for (auto& entry : ordered) {
+        if (mapping) mapping->push_back(std::move(layouts[entry.index]));
+        tables.push_back(std::move(entry.table));
+    }
     return tables;
+}
+} // namespace
+
+std::vector<Table> export_grid(Grid groups) {
+    return export_grid_impl(groups, nullptr);
+}
+
+std::vector<Table> export_grid(Grid& groups, ExportMap& mapping) {
+    mapping.clear();
+    return export_grid_impl(groups, &mapping);
 }
 
 std::vector<Table> extract_page(poppler::page& page, ExtractionStats* stats, bool* has_text) {

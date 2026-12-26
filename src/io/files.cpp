@@ -14,8 +14,8 @@ void require_relative_pdf(const std::filesystem::path& input) {
 }
 
 void prepare_output(const std::filesystem::path& output) {
-    std::filesystem::create_directories(output.parent_path());
-    if (std::filesystem::exists(output))
+    if (output.has_parent_path()) std::filesystem::create_directories(output.parent_path());
+    if (std::filesystem::exists(std::filesystem::symlink_status(output)))
         throw std::runtime_error("Output already exists; move or remove it first: " +
                                  output.string());
 }

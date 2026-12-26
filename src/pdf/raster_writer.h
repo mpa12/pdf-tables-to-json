@@ -8,6 +8,9 @@ namespace parsing::pdf {
 using Surface = std::unique_ptr<cairo_surface_t, decltype(&cairo_surface_destroy)>;
 using Context = std::unique_ptr<cairo_t, decltype(&cairo_destroy)>;
 void check_cairo(cairo_status_t status);
+// Size the page and paint the image, leaving room below it for annotations.
+void paint_raster(cairo_surface_t* pdf, cairo_t* context, const cv::Mat& image, double width_points,
+                  double height_points, double footer_points);
 void append_page(cairo_surface_t* pdf, cairo_t* context, const cv::Mat& image, double width_points,
                  double height_points);
 

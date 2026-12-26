@@ -9,7 +9,7 @@ The nine programs in `apps/` handle arguments, protocol dispatch, exit codes and
 | Location / CMake target | Responsibility |
 |---|---|
 | `src/pipeline/` / `process_pdf_core` | Schedule page workers, select a grid, combine native text and OCR, serialize ordered results |
-| `src/pipeline/` / `process_pdf_debug_core` | Run standalone tools in sequence and check their artifacts |
+| `src/debug/`, `src/pipeline/` / `process_pdf_debug_core` | Write the fast pipeline trace or run the legacy standalone tools |
 | `src/image/` / transform cores, `line_detection`, fast binarization in `process_pdf_core` | Pixel operations and shared line geometry |
 | `src/pdf/` / `pdf_render`, `raster_writer`, transform cores | Validate and render pages, wrap transforms, write raster PDFs with Cairo |
 | `src/tables/` / `detect_tables_pdf_core`, `tables_to_json_core` | Select pages, repair rules, reconstruct cells, analyze structure, assign words and export tables |
@@ -23,7 +23,7 @@ Fast extraction links `cell_recognition`, not `text_layer_pdf_core`. It creates 
 
 1. [The scheduler](../src/pipeline/pdf_extract_tables.cpp) validates the file and worker count (1–32, default 2). `process_pdf` and `measure_pdf` use the same loop. It reserves one result per source page and, for diagnostics, one metrics record per page. Up to `min(workers, page_count)` asynchronous tasks claim indices from an atomic counter. Each task writes only its own page slots.
 2. [`DocumentReader`](../src/pipeline/page_processing.cpp) owns the shared Poppler document. One mutex protects the page count, rendering and later text access. Under the lock, a worker loads a page, renders it once at 300 DPI and converts the borrowed BGR view to owned grayscale. The page and render die before the lock is released. Image processing and OCR run outside the lock.
-3. [Grid selection](9_pdf_extract_tables_from_text_layer.md#fast-grid-selection) starts with a fixed threshold of 180. It can also try a local mean threshold. Each candidate has its own denoised image, optional rotation, segments, repaired mask and grid. The selector caches aligned grayscale and structural evidence on demand. Diagnostics request evidence for the winner even when there was no tie. They do not change the choice.
+3. [Grid selection](9_pdf_extract_tables_from_text_layer.md#fast-grid-selection) starts with a fixed threshold of 180. It can also try a local mean threshold. Each candidate has its own denoised image, optional rotation, segments, repaired mask and grid. The selector caches aligned grayscale and structural evidence on demand. `measure_pdf` requests evidence for the winner even when there was no tie. This does not change the choice.
 4. A rejected page or a retained frame with no cells needs no text access. Otherwise the worker loads the page again under the same lock, copies the native words and releases the lock **without rendering again**. It aligns the word boxes, assigns them by greatest overlap and checks them against the ink. Unsupported readings are discarded per cell, not mixed with replacement text.
 5. The worker [cleans borders and prepares cells](8_pdf_add_text_layer.md#fast-cell-preparation). A `WorkerOcr` belongs to one task. It initializes its `rus+eng` engine only at the first usable layout, then reuses it across pages. Workers never share engines. Only requested cells undergo OCR, never outside text. The worker assigns the returned words and exports the selected grid without detecting it again.
 
@@ -33,9 +33,29 @@ The CLI flushes stdout and checks for errors. A failed write or signal can still
 
 ## Debug pipeline
 
-[Debug mode](../src/pipeline/pdf_extract_tables_debug.cpp) checks all six output paths and all six executable paths before starting. The CLI resolves helpers beside `/proc/self/exe`. It passes arguments directly, without a shell or a `PATH` search. Each [stage](1_build_and_usage.md#debug-pipeline) reads the previous PDF: contrast, denoising, deskewing, page filtering, text layering and finally text-layer export.
+The [default trace](../src/debug/trace_pdf.cpp) claims a fresh `output/debug/<stem>/` and attaches a [page observer](../src/debug/page_trace.h) to the fast scheduler with one worker. `process_page` uses the same reader, grid selection, native words, OCR and export as ordinary extraction. It never uses diagnostic PDFs as inputs. It writes [19 PDFs, a separate report and the fast result](1_build_and_usage.md#debug-pipeline).
 
-If filtering succeeds without a PDF, debug mode stops successfully before OCR and export. A failed launch, abnormal child exit or missing required artifact stops the pipeline. Earlier files remain available. Standalone OCR uses `qpdf` from `PATH` for assembly. Repeated rendering, different page selection, outside OCR and reading the new text layer back through Poppler can all make debug output differ from fast output.
+`detect_grid` copies each threshold image before in-place denoising only when tracing. It retains the denoised pixels across rotation and the aligned pixels across early rejection. Fixed and adaptive snapshots stay separate until selection. The observer writes the original grayscale and the candidate images before border erasure. It releases the snapshots before OCR. A skipped adaptive pass gets a labeled blank page, not another detection run. The ordinary fast path creates no snapshots.
+
+For [geometry diagnostics](../src/debug/geometry_pdf.cpp), the trace keeps detected segments and the original mask before any early return. When reconstruction runs, it edits a separate copy of the mask. The observer compares the two masks before OCR releases the repaired one. It uses the winner’s aligned grayscale image, including on rejected pages. No diagnostic runs detection or repair again.
+
+The [table views](../src/debug/table_overlay.cpp) use `GridCell::bounds` in PDF points for drawing and `interior` in 300 DPI pixels to find room for labels. Table IDs follow nonempty contour groups sorted by top and left edges. Structural components can also include loose lines, so the trace links a group to its component through the cells’ graph vertices, not by list position. The selector and the trace share the same structure analysis.
+
+[OCR diagnostics](../src/debug/ocr_pdf.cpp) read the actual erase mask before either input changes. `read_cells` records source and skip decisions against the physical grid cells, not the shorter queue of OCR requests. The queue borrows those records only when tracing. `select_reading` snapshots all evaluated candidates before moving the chosen one. `read_region` has already undone retry zoom and padding. The [attempt record](../src/debug/ocr_trace.h) adds only the cell origin to the word boxes and unpadded crop. The first crop stays separate from the chosen `ocr_bounds`.
+
+The `cells_read` callback sees the prepared image, the grid after word assignment and the decisions for that page. It runs even for native-only pages, without requesting an OCR engine. The grid and histories expire before the next page. The views share the same [physical order and IDs](../src/debug/table_order.h) and draw on separate PDF surfaces. No debug image or label goes back into extraction.
+
+The [exporter](../src/tables/pdf_extract_tables_from_text_layer.cpp) optionally records the original group and cell pointers as it builds sorted, ragged rows, before moving the words. It applies the same table sort to the mapping and the exported values. `cells_exported` borrows that mapping and the actual strings for [PDF 19](../src/debug/final_pdf.cpp) and the [report](../src/debug/report.cpp). The report joins them to overlay IDs by physical identity, including groups or cells omitted by export. Logical ranges never come from JSON positions. Pages without cells get a status and an empty table list at grid selection.
+
+The writer preflights every destination before extraction. It streams one report page at a time, keeping only the current page’s OCR history. The usual page metrics and extracted results remain until the worker joins. The report sums the same counters as `measure_pdf`; it does not rerun extraction. Ordinary extraction does not request the mapping or write diagnostics.
+
+Each [stage writer](../src/debug/stage_pdf.cpp) streams pages to a temporary PDF. The footer uses 16 points per line below the 300 DPI raster. When the worker finishes, each writer checks Cairo finalization and closes its output stream before publishing its own file without overwriting. Checking the stream catches buffered write errors that Cairo can miss. Poppler checks each PDF page count without rendering. The writer closes and validates the streamed `report.json`, publishes it and then calls `write_result` on this run’s result. It checks both JSON files with a streaming parser before publishing each one. The last hard link, `20_result.json`, marks success. On failure, unpublished temporary files are removed and earlier publications remain.
+
+### Legacy debug pipeline
+
+[Legacy mode](../src/pipeline/pdf_extract_tables_debug.cpp) (`--legacy` or JSON protocol version 1) checks all six output paths and all six executable paths before starting. The CLI resolves helpers beside `/proc/self/exe`. It passes arguments directly, without a shell or a `PATH` search. Each [stage](1_build_and_usage.md#debug-pipeline) reads the previous PDF: contrast, denoising, deskewing, page filtering, text layering and finally text-layer export.
+
+If filtering succeeds without a PDF, legacy debug mode stops successfully before OCR and export. A failed launch, abnormal child exit or missing required artifact stops the pipeline. Earlier files remain available. Standalone OCR uses `qpdf` from `PATH` for assembly. Repeated rendering, different page selection, outside OCR and reading the new text layer back through Poppler can all make legacy output differ from fast output.
 
 ## Image, geometry, and text contracts
 

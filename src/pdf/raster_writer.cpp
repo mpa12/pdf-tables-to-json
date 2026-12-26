@@ -15,12 +15,12 @@ void check_cairo(cairo_status_t status) {
     }
 }
 
-void append_page(cairo_surface_t* pdf, cairo_t* context, const cv::Mat& image, double width_points,
-                 double height_points) {
+void paint_raster(cairo_surface_t* pdf, cairo_t* context, const cv::Mat& image, double width_points,
+                  double height_points, double footer_points) {
     if (image.empty() || image.cols <= 0 || image.rows <= 0 ||
         (image.type() != CV_8UC1 && image.type() != CV_8UC3) ||
         !(width_points > 0 && height_points > 0 && std::isfinite(width_points) &&
-          std::isfinite(height_points)))
+          footer_points >= 0 && std::isfinite(height_points + footer_points)))
         throw std::invalid_argument("Invalid raster image or PDF page dimensions.");
     // Cairo RGB24 is a native-endian 32-bit word, not a packed RGB byte array.
     const int stride = cairo_format_stride_for_width(CAIRO_FORMAT_RGB24, image.cols);
@@ -46,12 +46,18 @@ void append_page(cairo_surface_t* pdf, cairo_t* context, const cv::Mat& image, d
         }
     }
     cairo_surface_mark_dirty(raster.get());
-    cairo_pdf_surface_set_size(pdf, width_points, height_points);
+    cairo_pdf_surface_set_size(pdf, width_points, height_points + footer_points);
     cairo_save(context);
     cairo_scale(context, width_points / image.cols, height_points / image.rows);
     cairo_set_source_surface(context, raster.get(), 0, 0);
     cairo_paint(context);
     cairo_restore(context);
+    check_cairo(cairo_status(context));
+}
+
+void append_page(cairo_surface_t* pdf, cairo_t* context, const cv::Mat& image, double width_points,
+                 double height_points) {
+    paint_raster(pdf, context, image, width_points, height_points, 0);
     cairo_show_page(context);
     check_cairo(cairo_status(context));
     check_cairo(cairo_surface_status(pdf));

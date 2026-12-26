@@ -33,7 +33,7 @@ The output keeps all pages in order. The 300 DPI images determine the page sizes
 
 ## Fast pipeline
 
-Only `pdf_extract_tables` can switch methods. The standalone command and the debug pipeline still use the fixed threshold.
+Fast extraction and its default debug trace can switch methods. The standalone command and `pdf_extract_tables_debug --legacy` use the fixed threshold.
 
 The fast pipeline starts at 180. It samples the upper quartile of brightness in quarter-inch tiles, compares the 5th and 95th percentiles of those estimates and counts dark samples. A sustained horizontal stroke must be darker than the paper on both sides by at least 16 levels. On clean paper the stroke must also be too pale for the fixed threshold. On dark or uneven paper with substantial dark coverage, darker strokes can also trigger a second pass.
 

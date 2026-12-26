@@ -54,6 +54,28 @@ TEST(TableStructure, NeighboringRowAndColumnStaySeparate) {
         EXPECT_EQ(s.confidence, Confidence::strong);
     }
 }
+TEST(TableStructure, ClassificationFollowsGridGroupsNotLooseLinesOrTraversalOrder) {
+    cv::Mat gray(480, 800, CV_8U, cv::Scalar(255));
+    cv::line(gray, {10, 20}, {750, 20}, 0, 2);
+    for (int x : {60, 440}) cv::rectangle(gray, {x, 60}, {x + 300, 420}, 0, 2);
+    cv::line(gray, {160, 60}, {160, 420}, 0, 2);
+    const auto lines =
+        line_detection::detect(gray, {parsing::detect_tables_pdf::minimum_fraction, true});
+    auto mask = line_detection::rasterize(lines, gray.size());
+    const auto grid = reconstruct_grid(gray, lines, mask, render_dpi);
+    GroupConfidence confidence;
+    const auto components = analyze_structure(grid, lines, mask, gray, render_dpi, &confidence);
+    ASSERT_EQ(components.size(), 3u);
+    ASSERT_EQ(confidence.size(), grid.size());
+    for (size_t i = 0; i < grid.size(); ++i) {
+        if (grid[i].empty()) {
+            EXPECT_FALSE(confidence[i]);
+        } else {
+            EXPECT_EQ(confidence[i],
+                      grid[i].size() == 1 ? Confidence::ambiguous : Confidence::strong);
+        }
+    }
+}
 TEST(TableStructure, NestedFramesDoNotShareEdges) {
     auto image = paper();
     cv::rectangle(image, {4, 4}, {795, 475}, {}, 2);

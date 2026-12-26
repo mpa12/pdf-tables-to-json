@@ -10,7 +10,8 @@
 
 namespace parsing::process_pdf {
 namespace {
-ProcessingResult run(const fs::path& input, size_t workers, std::vector<PageMetrics>* pages) {
+ProcessingResult run(const fs::path& input, size_t workers, std::vector<PageMetrics>* pages,
+                     debug::PageObserver* observer = nullptr) {
     if (!fs::is_regular_file(input))
         throw std::runtime_error("Pass a path to an existing PDF file.");
     if (workers < 1 || workers > 32)
@@ -24,7 +25,7 @@ ProcessingResult run(const fs::path& input, size_t workers, std::vector<PageMetr
     const auto task_count = std::min(workers, static_cast<size_t>(count));
     std::vector<std::future<void>> tasks;
     tasks.reserve(task_count);
-    const auto work = [&reader, &results, &next, &stopped, count, pages]() {
+    const auto work = [&reader, &results, &next, &stopped, count, pages, observer]() {
         try {
             // OCR state belongs to one worker and is reused across its pages.
             text_layer_pdf::WorkerOcr ocr;
@@ -32,7 +33,7 @@ ProcessingResult run(const fs::path& input, size_t workers, std::vector<PageMetr
                 const int index = next.fetch_add(1);
                 if (index >= count) break;
                 auto* metrics = pages ? &(*pages)[index] : nullptr;
-                results[index] = detail::process_page(reader, index, ocr, metrics);
+                results[index] = detail::process_page(reader, index, ocr, metrics, observer);
             }
         } catch (...) {
             stopped = true;
@@ -60,6 +61,11 @@ ProcessingResult run(const fs::path& input, size_t workers, std::vector<PageMetr
 }
 
 } // namespace
+
+ProcessingResult detail::process_with_observer(const fs::path& input, debug::PageObserver& observer,
+                                               std::vector<PageMetrics>* pages) {
+    return run(input, 1, pages, &observer);
+}
 
 ProcessingResult process_pdf(const fs::path& input, size_t workers) {
     return run(input, workers, nullptr);

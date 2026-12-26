@@ -6,7 +6,7 @@ Use the JSON protocol to call the tools from another program. You won’t need t
 
 All nine tools accept `binary --request-json /absolute/request.json`. You can still use positional arguments directly.
 
-Protocol mode runs the positional command in a child process. The caller’s working directory stays the same. This requires Linux `/proc/self/exe`. Keep the debug tools next to `pdf_extract_tables_debug`.
+Protocol mode runs the positional command in a child process. The caller’s working directory stays the same. This requires Linux `/proc/self/exe`. For `pdf_extract_tables_debug`, version 1 passes `--legacy` explicitly. Keep the six helper programs next to it. The [detailed positional trace](1_build_and_usage.md#debug-pipeline) is not a protocol option. It does not run in version 1. The 19 PDFs, `report.json` and `20_result.json` are not protocol artifacts, and the diagnostic report never appears on stdout.
 
 ## Request
 

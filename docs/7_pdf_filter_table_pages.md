@@ -33,7 +33,7 @@ One matching rectangle keeps the whole page, even if the rectangle is tilted. Di
 
 `pdf_extract_tables` first checks the same line mask. If no rectangle qualifies, it tries local repair only for candidates with at most 512 segments, at least five axis-aligned segments and at least two in each direction. This bounds the extra work on noisy pages. The repaired mask must pass `has_table_mask` and yield at least two cells sharing an enclosing contour. A single recovered frame is not enough. Rejected candidates never reach OCR.
 
-This fallback uses the existing render and detection results. It does not change `pdf_filter_table_pages` or the selection stage of `pdf_extract_tables_debug`. The debug pipeline can therefore miss a page recovered by the fast path.
+Fast extraction and its default debug trace use the existing render and detection results for this fallback. The standalone `pdf_filter_table_pages` and `pdf_extract_tables_debug --legacy` can miss pages recovered by the fast path.
 
 Both pipelines number the pages they keep, starting at 1. If the detector keeps only source pages 3 and 7, their JSON `page` values are 1 and 2.
 

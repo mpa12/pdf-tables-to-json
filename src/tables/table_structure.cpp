@@ -79,7 +79,8 @@ struct Axis {
 } // namespace
 
 std::vector<Structure> analyze_structure(const Grid& grid, const line_detection::Result& lines,
-                                         const cv::Mat& mask, const cv::Mat& gray, double dpi) {
+                                         const cv::Mat& mask, const cv::Mat& gray, double dpi,
+                                         GroupConfidence* groups) {
     const double scale = pdf::pixels_per_point(dpi);
     const int tolerance = cvFloor(grid_tolerance * scale);
     enum class Origin { CellEdge, DetectedLine };
@@ -168,10 +169,15 @@ std::vector<Structure> analyze_structure(const Grid& grid, const line_detection:
     };
     for (const auto& s : rows) connect(s, Track::Row);
     for (const auto& s : columns) connect(s, Track::Column);
+    const auto origin = [&](const GridCell& cell) {
+        return Point{x.snap(cell.bounds.x * scale), y.snap(cell.bounds.y * scale)};
+    };
     for (const auto& group : grid)
-        for (const auto& cell : group)
-            ++graph[{x.snap(cell.bounds.x * scale), y.snap(cell.bounds.y * scale)}].cells;
+        for (const auto& cell : group) ++graph[origin(cell)].cells;
 
+    // Components can include loose strokes or several contour groups. Only trace
+    // the vertices that actually anchor cells, and never infer identity by order.
+    std::map<Point, size_t> component;
     std::vector<Structure> result;
     for (auto& [root, first] : graph) {
         if (first.visited) continue;
@@ -187,6 +193,7 @@ std::vector<Structure> analyze_structure(const Grid& grid, const line_detection:
             if (v.visited) continue;
             v.visited = true;
             stack.insert(stack.end(), v.neighbors.begin(), v.neighbors.end());
+            if (groups && v.cells && !v.neighbors.empty()) component.emplace(p, result.size());
             s.cells += v.cells;
             s.shared += v.shared;
             length += v.length;
@@ -219,6 +226,20 @@ std::vector<Structure> analyze_structure(const Grid& grid, const line_detection:
         else if (s.cells && !frame)
             s.confidence = Confidence::ambiguous;
         result.push_back(s);
+    }
+    if (groups) {
+        groups->assign(grid.size(), std::nullopt);
+        for (size_t i = 0; i < grid.size(); ++i) {
+            const auto& group = grid[i];
+            if (group.empty()) continue;
+            const auto it = component.find(origin(group.front()));
+            if (it == component.end()) continue;
+            if (std::all_of(group.begin(), group.end(), [&](const auto& cell) {
+                    const auto found = component.find(origin(cell));
+                    return found != component.end() && found->second == it->second;
+                }))
+                (*groups)[i] = result[it->second].confidence;
+        }
     }
     return result;
 }

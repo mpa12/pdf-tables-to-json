@@ -27,7 +27,7 @@ See the [contributor guide](10_contributing.md) for Docker builds, tests, format
 ## Choose a command
 
 - To get JSON directly, run `pdf_extract_tables`.
-- To inspect the PDF after each stage, run `pdf_extract_tables_debug`. OCR results may differ from `pdf_extract_tables`.
+- To inspect extraction, run [`pdf_extract_tables_debug input.pdf`](1_build_and_usage.md#debug-pipeline). It writes 19 PDFs, the ordinary JSON result and a [diagnostic report](1_build_and_usage.md#debug-report). Use `--legacy` for the separate tools.
 - If the PDF already has readable text, run `pdf_extract_tables_from_text_layer`.
 
 ## Shared conventions

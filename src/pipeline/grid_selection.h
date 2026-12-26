@@ -5,6 +5,10 @@
 #include <optional>
 #include <vector>
 
+namespace parsing::debug {
+struct GridTrace;
+}
+
 namespace parsing::process_pdf::detail {
 struct GridSelection {
     bool kept = false;
@@ -18,12 +22,13 @@ struct GridSelection {
     // Shares pixels with gray or the cached rotation. Finish structure analysis
     // before OCR modifies those pixels and releases the mask.
     [[nodiscard]] cv::Mat aligned_source(const cv::Mat& gray);
-    [[nodiscard]] std::vector<tables_to_json::Structure>& ensure_structure(const cv::Mat& gray);
+    [[nodiscard]] std::vector<tables_to_json::Structure>&
+    ensure_structure(const cv::Mat& gray, tables_to_json::GroupConfidence* groups = nullptr);
 
   private:
     cv::Mat aligned_;
     std::optional<std::vector<tables_to_json::Structure>> components_;
 };
 
-[[nodiscard]] GridSelection select_grid(const cv::Mat& gray);
+[[nodiscard]] GridSelection select_grid(const cv::Mat& gray, debug::GridTrace* trace = nullptr);
 } // namespace parsing::process_pdf::detail

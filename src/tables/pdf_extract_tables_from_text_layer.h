@@ -50,6 +50,14 @@ using Grid = std::vector<std::vector<GridCell>>;
                                     cv::Mat& mask, double dpi);
 void assign_words(Grid& groups, const std::vector<Word>& words, ExtractionStats* stats = nullptr);
 [[nodiscard]] std::vector<Table> export_grid(Grid groups);
+// Parallel to the exported tables and ragged rows, not the logical ranges.
+// This overload consumes the words but leaves the caller's grid cells in place.
+struct ExportedGroup {
+    size_t group;
+    std::vector<std::vector<const GridCell*>> rows;
+};
+using ExportMap = std::vector<ExportedGroup>;
+[[nodiscard]] std::vector<Table> export_grid(Grid& groups, ExportMap& mapping);
 [[nodiscard]] std::vector<Word> page_words(poppler::page& page);
 [[nodiscard]] std::vector<Table> extract_tables(const std::vector<Word>& words,
                                                 const cv::Mat& image, double dpi = render_dpi,

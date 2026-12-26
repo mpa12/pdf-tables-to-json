@@ -1,4 +1,5 @@
 #include "ocr/cell_recognition.h"
+#include "debug/ocr_trace.h"
 #include "ocr/border_cleanup.h"
 #include "ocr/column_profile.h"
 #include "ocr/tesseract_utils.h"
@@ -162,8 +163,18 @@ Candidate select_reading(Initial& initial, const cv::Mat& gray, tesseract::TessB
                 break;
         }
     }
-    auto& winner =
-        candidates[contextual ? select_contextual(candidates, type) : select_candidate(candidates)];
+    const auto chosen =
+        contextual ? select_contextual(candidates, type) : select_candidate(candidates);
+    if (cell.trace) {
+        const auto retry = contextual ? debug::RetryReason::column : debug::RetryReason::doubtful;
+        auto& attempts = cell.trace->attempts;
+        attempts.reserve(candidates.size());
+        for (const auto& candidate : candidates)
+            attempts.emplace_back(candidate, cell.bounds.tl(),
+                                  attempts.empty() ? debug::RetryReason::none : retry);
+        cell.trace->chosen = chosen;
+    }
+    auto& winner = candidates[chosen];
     winner.attempts = candidates.size();
     if (stats) {
         stats->calls += winner.attempts;
@@ -199,7 +210,10 @@ recognize_regions(const cv::Mat& cleaned, const std::vector<CellRegion>& cells, 
     for (const auto& cell : cells) {
         if (cell.ocr_bounds) *cell.ocr_bounds = {};
         auto layout = analyze_cell(cleaned(cell.bounds), image_dpi);
-        if (!layout) continue;
+        if (!layout) {
+            if (cell.trace) cell.trace->outcome = debug::Outcome::empty_layout;
+            continue;
+        }
         // SetRectangle clears recognition results but keeps the page image.
         auto& ocr = page_ocr.engine();
         if (initial.empty()) set_image(ocr, cleaned, image_dpi);
@@ -218,9 +232,17 @@ recognize_regions(const cv::Mat& cleaned, const std::vector<CellRegion>& cells, 
         const auto& cell = entry.cell;
         const auto winner = select_reading(entry, gray, page_ocr.engine(), image_dpi, stats);
         if (cell.ocr_bounds) *cell.ocr_bounds = winner.source + cell.bounds.tl();
-        if (winner.below_confidence) continue;
+        if (winner.below_confidence) {
+            if (cell.trace) cell.trace->outcome = debug::Outcome::rejected;
+            continue;
+        }
         const auto before = words.size();
         append(winner, cell.bounds);
+        if (cell.trace) {
+            cell.trace->outcome = words.size() > before  ? debug::Outcome::accepted
+                                  : winner.words.empty() ? debug::Outcome::no_words
+                                                         : debug::Outcome::clipped;
+        }
         if (stats && cell.pale && words.size() > before) ++stats->recognized_pale_cells;
     }
     return words;

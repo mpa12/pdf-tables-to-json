@@ -1,8 +1,13 @@
 #include "support/pdf_fixture.h"
+#include "pdf/render.h"
+#include "pdf/raster_writer.h"
+#include <gmock/gmock.h>
 #include "support/working_directory.h"
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 #include <cerrno>
+#include <csignal>
+#include <sys/resource.h>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -31,7 +36,7 @@ class CliProtocol : public testing::Test {
     }
 
     void run_cli(const std::string& op, const std::vector<std::string>& args,
-                 bool fail_stdout = false) {
+                 bool fail_stdout = false, rlim_t file_limit = RLIM_INFINITY) {
         const auto out = root / "stdout", err = root / "stderr";
         std::vector<char*> argv{const_cast<char*>(op.c_str())};
         for (const auto& arg : args) argv.push_back(const_cast<char*>(arg.c_str()));
@@ -48,6 +53,12 @@ class CliProtocol : public testing::Test {
             if (fd < 0 || dup2(fd, STDERR_FILENO) < 0) _exit(126);
             close(fd);
             if (close(STDIN_FILENO) < 0 && errno != EBADF) _exit(126);
+            if (file_limit != RLIM_INFINITY) {
+                const rlimit limit{file_limit, file_limit};
+                if (std::signal(SIGXFSZ, SIG_IGN) == SIG_ERR ||
+                    setrlimit(RLIMIT_FSIZE, &limit) != 0)
+                    _exit(126);
+            }
             execv(executable.c_str(), argv.data());
             _exit(127);
         }
@@ -220,6 +231,238 @@ TEST_F(CliProtocol, RejectsInvalidWorkers) {
     }
 }
 
+TEST_F(CliProtocol, DebugPositionalModesKeepSeparateOutputsEvenWithoutTables) {
+    const auto name = pdf.filename();
+    const auto run = fs::path("output/debug") / name.stem();
+    ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables_debug", {name.string()}));
+    ASSERT_EQ(exit_code, 0) << stderr_text;
+    for (const auto* stage :
+         {"01_grayscale.pdf", "02_binary.pdf", "03_adaptive_binary.pdf", "04_denoised.pdf",
+          "05_deskew.pdf", "06_detected_lines.pdf", "07_repaired_lines.pdf",
+          "08_detected_tables.pdf", "09_table_rows.pdf", "10_table_columns.pdf",
+          "11_table_cells.pdf", "12_removed_borders.pdf", "13_cleaned.pdf", "14_text_source.pdf",
+          "15_ocr_regions.pdf", "16_ocr_result.pdf", "17_ocr_confidence.pdf", "18_ocr_retries.pdf",
+          "19_final_result.pdf"}) {
+        ASSERT_TRUE(fs::is_regular_file(run / stage)) << stage;
+        EXPECT_EQ(parsing::pdf::open_document(run / stage)->pages(), 1);
+    }
+    EXPECT_TRUE(stdout_text.empty());
+    std::ifstream blank(run / "20_result.json", std::ios::binary);
+    EXPECT_EQ(std::string(std::istreambuf_iterator<char>(blank), {}), "[]\n");
+    const auto final = parsing::pdf::open_document(run / "19_final_result.pdf");
+    const auto label = parsing::pdf::load_page(*final, 0)->text().to_utf8();
+    EXPECT_THAT(std::string(label.begin(), label.end()), testing::HasSubstr("no exported tables"));
+    const auto report = Json::parse(std::ifstream(run / "report.json"));
+    EXPECT_EQ(report.at("retainedPages"), 0);
+    EXPECT_EQ(report.at("exportedTables"), 0);
+    EXPECT_EQ(report.at("ocrCalls"), 0);
+    EXPECT_EQ(report.at("pages").at(0).at("status"), "rejected");
+    EXPECT_FALSE(fs::exists("output/contrast_docs"));
+    ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables_debug", {name.string()}));
+    EXPECT_EQ(exit_code, 1);
+    ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables_debug", {"--legacy", name.string()}));
+    ASSERT_EQ(exit_code, 0) << stderr_text;
+    EXPECT_TRUE(fs::is_regular_file(fs::path("output/rotated_docs") / name));
+    EXPECT_FALSE(fs::exists("output/json_docs"));
+    ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables_debug", {"--legacy"}));
+    EXPECT_EQ(exit_code, 2);
+}
+
+TEST_F(CliProtocol, DetailedDebugMapsPhysicalCellsToFastOutputAndRecordsRetries) {
+    using namespace parsing::pdf;
+    Surface surface(cairo_pdf_surface_create("demo.pdf", 360, 240), cairo_surface_destroy);
+    Context context(cairo_create(surface.get()), cairo_destroy);
+    auto* cr = context.get();
+    cairo_show_page(cr); // Blank, not retained.
+    cairo_set_line_width(cr, 1);
+    cairo_save(cr);
+    const cairo_matrix_t shear{1, 0, 0.1, 1, 0, 0};
+    cairo_transform(cr, &shear);
+    cairo_rectangle(cr, 24, 20, 300, 180);
+    cairo_stroke(cr);
+    cairo_restore(cr);
+    cairo_show_page(cr); // Retained, no rectangular cells.
+    cairo_rectangle(cr, 15, 15, 330, 210);
+    for (int y : {85, 155}) {
+        cairo_move_to(cr, y == 85 ? 15 : 125, y);
+        cairo_line_to(cr, 345, y);
+    }
+    for (int x : {125, 235}) {
+        cairo_move_to(cr, x, 85);
+        cairo_line_to(cr, x, 225);
+    }
+    cairo_stroke(cr);
+    cairo_select_font_face(cr, "DejaVu Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+    cairo_set_font_size(cr, 18);
+    cairo_move_to(cr, 42, 42);
+    cairo_show_text(cr, "Итого:");
+    cairo_move_to(cr, 42, 68);
+    cairo_show_text(cr, "001,2");
+    cairo_move_to(cr, 145, 195);
+    cairo_show_text(cr, "0042");
+    cairo_show_page(cr);
+    // Same ambiguous outlined character as the quality corpus.
+    cairo_pdf_surface_set_size(surface.get(), 400, 180);
+    cairo_set_line_width(cr, 2);
+    cairo_rectangle(cr, 20, 40, 360, 100);
+    for (int x : {140, 260}) {
+        cairo_move_to(cr, x, 40);
+        cairo_line_to(cr, x, 140);
+    }
+    cairo_stroke(cr);
+    cairo_set_font_size(cr, 22);
+    cairo_move_to(cr, 35, 95);
+    cairo_show_text(cr, "0012");
+    cairo_set_font_size(cr, 6.72);
+    cairo_move_to(cr, 180, 95);
+    cairo_text_path(cr, "Ж");
+    cairo_fill(cr);
+    cairo_show_page(cr);
+    cairo_surface_finish(surface.get());
+    check_cairo(cairo_surface_status(surface.get()));
+
+    ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables", {"demo.pdf", "1"}));
+    ASSERT_EQ(exit_code, 0) << stderr_text;
+    const auto fast = stdout_text;
+    EXPECT_FALSE(fs::exists("output"));
+    ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables_debug", {"demo.pdf"}));
+    ASSERT_EQ(exit_code, 0) << stderr_text;
+    EXPECT_TRUE(stdout_text.empty());
+    const fs::path run = "output/debug/demo";
+    std::ifstream result_file(run / "20_result.json", std::ios::binary);
+    const std::string bytes(std::istreambuf_iterator<char>(result_file), {});
+    EXPECT_EQ(bytes, fast);
+    const auto result = Json::parse(bytes);
+    ASSERT_EQ(result.size(), 2u);
+    EXPECT_EQ(result.at(0),
+              Json::parse(R"({"page":2,"table":[["Итого:\n001,2"],["","",""],["0042",""]]})"));
+    EXPECT_EQ(result.at(1).at("page"), 3);
+    size_t files = 0;
+    for (const auto& file : fs::directory_iterator(run)) {
+        ++files;
+        if (file.path().extension() == ".pdf") {
+            EXPECT_EQ(open_document(file.path())->pages(), 4);
+        }
+    }
+    EXPECT_EQ(files, 21u);
+    const auto doc = open_document(run / "19_final_result.pdf");
+    const auto page = load_page(*doc, 2);
+    const auto text = page->text().to_utf8();
+    const std::string values(text.begin(), text.end());
+    for (const auto* word : {"Итого:", "001,2", "0042"})
+        EXPECT_THAT(values, testing::HasSubstr(word));
+    auto image = Renderer().render(*page, 300, "Cannot render final table");
+    const auto pixels = pixel_view(image);
+    EXPECT_LT(cv::mean(pixels(cv::Rect(518, 410, 6, 90)))[0], 220);
+    EXPECT_GT(cv::mean(pixels(cv::Rect(518, 100, 6, 90)))[0], 250);
+    EXPECT_GT(cv::mean(pixels(cv::Rect(150, 642, 100, 7)))[0], 250);
+    const auto report = Json::parse(std::ifstream(run / "report.json"));
+    EXPECT_EQ(report.at("input"), "demo.pdf");
+    EXPECT_EQ(report.at("sourcePages"), 4);
+    EXPECT_EQ(report.at("retainedPages"), 3);
+    EXPECT_EQ(report.at("exportedTables"), 2);
+    EXPECT_EQ(report.at("detectedCells"), 9);
+    EXPECT_EQ(report.at("exportedCells"), 9);
+    EXPECT_EQ(report.at("skippedCells"), 5);
+    EXPECT_EQ(report.at("nativeCells"), 3);
+    EXPECT_EQ(report.at("skippedEmpty"), 5);
+    EXPECT_EQ(report.at("ocrCells"), 1);
+    EXPECT_EQ(report.at("retriedCells"), 1);
+    EXPECT_GT(report.at("elapsedMs").get<double>(), 0);
+    const auto& pages = report.at("pages");
+    ASSERT_EQ(pages.size(), 4u);
+    EXPECT_EQ(pages[0].at("retainedPage"), nullptr);
+    EXPECT_EQ(pages[1].at("retainedPage"), 1);
+    EXPECT_EQ(pages[1].at("status"), "retainedEmpty");
+    EXPECT_EQ(pages[2].at("sourcePage"), 3);
+    EXPECT_EQ(pages[2].at("retainedPage"), 2);
+    EXPECT_EQ(pages[2].at("dpi"), 300);
+    const auto& table = pages[2].at("tables").at(0);
+    EXPECT_EQ(table.at("id"), "T1");
+    EXPECT_EQ(table.at("exportIndex"), 0);
+    EXPECT_EQ(table.at("rows"), 3);
+    EXPECT_EQ(table.at("columns"), 3);
+    EXPECT_EQ(table.at("physicalCells"), 6);
+    const auto& cells = table.at("cells");
+    EXPECT_EQ(cells.at(0).at("colspan"), 3);
+    EXPECT_EQ(cells.at(0).at("finalText"), "Итого:\n001,2");
+    EXPECT_EQ(cells.at(0).at("source"), "native");
+    EXPECT_EQ(cells.at(0).at("chosenAttempt"), nullptr);
+    EXPECT_EQ(cells.at(1).at("rowspan"), 2);
+    EXPECT_TRUE(cells.at(1).at("attempts").empty());
+    EXPECT_EQ(cells.at(4).at("id"), "R3C2");
+    EXPECT_EQ(cells.at(4).at("column"), 2);
+    EXPECT_EQ(cells.at(4).at("exportPosition"), Json::array({2, 0}));
+    EXPECT_EQ(cells.at(4).at("finalText"), "0042");
+    const auto& retry = pages[3].at("tables").at(0).at("cells").at(1);
+    const auto& attempts = retry.at("attempts");
+    ASSERT_GE(attempts.size(), 2u);
+    EXPECT_EQ(attempts[0].at("preparation"), "cleaned");
+    EXPECT_EQ(attempts[0].at("retryReason"), nullptr);
+    EXPECT_EQ(attempts[1].at("retryReason"), "doubtful");
+    EXPECT_GT(attempts[1].at("crop").at("x"), 550);
+    EXPECT_LT(retry.at("chosenAttempt").get<size_t>(), attempts.size());
+    EXPECT_EQ(retry.at("finalText"), result[1].at("table").at(0).at(1));
+    EXPECT_EQ(report.at("ocrCalls"), attempts.size());
+    EXPECT_EQ(report.at("ocrRetries"), attempts.size() - 1);
+    const auto& chosen = attempts.at(retry.at("chosenAttempt").get<size_t>());
+    const bool changed = chosen.at("preparation") != "cleaned" &&
+                         !chosen.at("belowConfidence").get<bool>() && chosen.at("rawText") != "" &&
+                         chosen.at("rawText") != attempts[0].at("rawText");
+    EXPECT_EQ(report.at("changedRetryCells"), changed ? 1 : 0);
+    ASSERT_FALSE(chosen.at("words").empty());
+    EXPECT_TRUE(chosen.at("words").at(0).at("confidence").is_number());
+    EXPECT_TRUE(chosen.at("displayConfidence").is_number());
+}
+
+TEST_F(CliProtocol, DetailedDebugRejectsUnsafeStemsAndSymlinkConflicts) {
+    const auto name = pdf.filename().string();
+    for (const auto* invalid : {"..pdf", "...pdf"}) {
+        fs::copy_file(pdf, invalid);
+        ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables_debug", {invalid}));
+        EXPECT_EQ(exit_code, 1);
+    }
+    ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables_debug", {pdf.string()}));
+    EXPECT_EQ(exit_code, 1);
+    EXPECT_FALSE(fs::exists("output"));
+    fs::create_directory("elsewhere");
+    for (const fs::path& link :
+         std::vector<fs::path>{"output", "output/debug", fs::path("output/debug") / pdf.stem()}) {
+        SCOPED_TRACE(link.string());
+        fs::create_directory_symlink(root / "elsewhere", link);
+        ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables_debug", {name}));
+        EXPECT_EQ(exit_code, 1);
+        EXPECT_TRUE(fs::is_empty("elsewhere"));
+        ASSERT_TRUE(fs::remove(link));
+        fs::create_symlink(root / "missing", link);
+        ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables_debug", {name}));
+        EXPECT_EQ(exit_code, 1);
+        EXPECT_TRUE(fs::is_symlink(link));
+        ASSERT_TRUE(fs::remove(link));
+        fs::create_directory(link);
+    }
+    ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables_debug", {name}));
+    EXPECT_EQ(exit_code, 1);
+}
+
+TEST_F(CliProtocol, DetailedDebugDoesNotPublishTruncatedPdfsOnWriteFailure) {
+    // Force a short buffered write in the child, not a fatal SIGXFSZ.
+    ASSERT_NO_FATAL_FAILURE(
+        run_cli("pdf_extract_tables_debug", {pdf.filename().string()}, false, 1024));
+    EXPECT_EQ(exit_code, 1);
+    EXPECT_TRUE(stdout_text.empty());
+    EXPECT_FALSE(stderr_text.empty());
+    EXPECT_TRUE(fs::is_empty(fs::path("output/debug") / pdf.stem()));
+}
+
+TEST_F(CliProtocol, DetailedDebugRemovesUnfinishedPdfsOnLateFailure) {
+    test_support::create_late_render_failure("broken.pdf");
+    ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables_debug", {"broken.pdf"}));
+    EXPECT_EQ(exit_code, 1);
+    EXPECT_TRUE(stdout_text.empty());
+    EXPECT_TRUE(fs::is_empty("output/debug/broken"));
+}
+
 TEST_F(CliProtocol, FastAndDebugPreserveTableData) {
     const auto table_pdf = root / "table.pdf";
     ASSERT_NO_THROW(test_support::create_pdf_fixture(table_pdf, true));
@@ -228,7 +471,13 @@ TEST_F(CliProtocol, FastAndDebugPreserveTableData) {
     const auto expected = Json::parse(R"([{"page": 1, "table": [["FIRST"]]}])");
     EXPECT_EQ(fast["data"], expected);
     Json debug;
-    ASSERT_NO_FATAL_FAILURE(invoke("pdf_extract_tables_debug", request(table_pdf), "", debug));
+    const auto req = request(table_pdf);
+    ASSERT_NO_FATAL_FAILURE(invoke("pdf_extract_tables_debug", req, "", debug));
+    const fs::path workspace = req.at("workspace").get<std::string>();
+    EXPECT_FALSE(fs::exists(workspace / "output/debug"));
+    EXPECT_EQ(debug["artifacts"]["contrast"],
+              (workspace / "output/contrast_docs/document.pdf").string());
+    EXPECT_EQ(debug["artifacts"]["json"], (workspace / "output/json_docs/document.json").string());
     EXPECT_EQ(debug["hasTables"], true);
     EXPECT_EQ(debug["artifacts"].size(), 6U);
     EXPECT_EQ(debug["data"], expected);

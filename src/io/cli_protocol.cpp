@@ -147,7 +147,9 @@ Json execute(const Json& request, const std::string& op) {
     const std::string filename = "document.pdf";
     const fs::path staged = fs::path("input") / filename;
     fs::copy_file(input, workspace / staged);
-    std::vector<std::string> arguments{staged.string()};
+    std::vector<std::string> arguments;
+    if (op == "pdf_extract_tables_debug") arguments.emplace_back("--legacy");
+    arguments.push_back(staged.string());
     if (op == "pdf_extract_tables")
         arguments.push_back(std::to_string(options.value("workers", 2)));
     if (op == "pdf_enhance_contrast")

@@ -39,7 +39,7 @@ Within each cell, spaces separate words and newlines separate lines. A thin minu
 
 A merged cell appears once, in its first row. The output has no placeholders, coordinates, `rowspan` or `colspan`. Rows can have different lengths, so the same index may refer to different columns.
 
-**Which page does `page` refer to?** `pdf_extract_tables_from_text_layer` counts pages in the PDF you give it. Debug mode removes unselected pages before export. Fast mode counts its own retained pages, including any that export no tables. It can select different pages from debug mode. For example, if the detector keeps only pages 3 and 7, they become pages 1 and 2. The JSON does not include their original numbers.
+**Which page does `page` refer to?** `pdf_extract_tables_from_text_layer` counts pages in the PDF you give it. Legacy debug mode removes unselected pages before export. Fast mode counts its own retained pages, including any that export no tables. It can select different pages from legacy debug mode. For example, if the detector keeps only pages 3 and 7, they become pages 1 and 2. The result array does not include their original numbers. For fast extraction, use the [debug report](1_build_and_usage.md#debug-report) to map retained pages back to source pages and ragged values back to physical cells.
 
 ## Fast grid selection
 
@@ -115,7 +115,7 @@ Start with a default-off library option. Reuse native words already read under t
 - **Extra or combined tables:** A decorative rectangle can look like a single cell. Nearby or shared borders can join separate tables.
 - **Misplaced words:** The tool assigns each word to the cell with the greatest overlap. It never splits a word across cells. Check OCR bounding boxes if words appear in the wrong cell. The tool assumes horizontal, left-to-right text.
 
-If the PDF has no usable text, the tool warns you and leaves cells empty. If a page has no cells to export, it warns you and skips the page. Neither case is an error. Use standalone or debug mode to see warnings. Fast mode hides them.
+If the PDF has no usable text, the tool warns you and leaves cells empty. If a page has no cells to export, it warns you and skips the page. Neither case is an error. Use standalone or legacy debug mode to see warnings. Fast mode hides them.
 
 Invalid/locked PDFs, invalid paths, output conflicts, and rendering/writing failures are errors. File output is published without overwrite after complete serialization; the source is unchanged.
 
