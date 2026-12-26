@@ -2,6 +2,23 @@
 #include "pdf/pdf_deskew.h"
 using namespace parsing::rotate_pdf;
 
+TEST(Alignment, RotatesFractionalWordEdgesAboutThePageCenterInBothDirections) {
+    // The 3:4:5 triangle gives sin = 0.6 and cos = 0.8. Relative to the page
+    // center (5.5, 5), x spans [1.25, 3.75] and y spans [-2.5, -1.25].
+    const double angle = std::atan2(3.0, 4.0) * 180 / CV_PI;
+    const cv::Rect2d word(6.75, 2.5, 2.5, 1.25);
+    for (int direction : {-1, 1}) {
+        SCOPED_TRACE(direction);
+        const auto transform = rotation({11, 10}, direction * angle);
+        ASSERT_EQ(transform.size, cv::Size(15, 15));
+        const auto box = transform.bounds(word);
+        EXPECT_NEAR(box.x, direction > 0 ? 7.0 : 9.25, 1e-12);
+        EXPECT_NEAR(box.y, direction > 0 ? 3.25 : 6.25, 1e-12);
+        EXPECT_NEAR(box.width, 2.75, 1e-12);
+        EXPECT_NEAR(box.height, 2.5, 1e-12);
+    }
+}
+
 TEST(Alignment, SkipsBlankPages) {
     cv::Mat blank(1000, 800, CV_8UC3, cv::Scalar(255, 255, 255));
     EXPECT_TRUE((!find_alignment(blank))) << "Blank page must be skipped";

@@ -1,7 +1,10 @@
 #include "table_structure.h"
+#include "pdf/coordinates.h"
 #include "image/binarization.h"
+#include <algorithm>
 #include <map>
 #include <set>
+#include <utility>
 
 namespace parsing::tables_to_json {
 namespace {
@@ -77,29 +80,30 @@ struct Axis {
 
 std::vector<Structure> analyze_structure(const Grid& grid, const line_detection::Result& lines,
                                          const cv::Mat& mask, const cv::Mat& gray, double dpi) {
-    const double scale = dpi / 72.;
+    const double scale = pdf::pixels_per_point(dpi);
     const int tolerance = cvFloor(grid_tolerance * scale);
+    enum class Origin { CellEdge, DetectedLine };
     struct Rule {
         double x1, y1, x2, y2;
-        bool face;
+        Origin origin;
     };
     std::vector<Rule> rules;
     std::vector<double> xs, ys;
-    auto add = [&](double x1, double y1, double x2, double y2, bool face) {
-        rules.push_back({x1, y1, x2, y2, face});
+    const auto add = [&](double x1, double y1, double x2, double y2, Origin origin) {
+        rules.push_back({x1, y1, x2, y2, origin});
         xs.insert(xs.end(), {x1, x2});
         ys.insert(ys.end(), {y1, y2});
     };
     for (const auto& group : grid)
         for (const auto& cell : group) {
             const auto& b = cell.bounds;
-            for (double y : {b.y, b.br().y}) add(b.x, y, b.br().x, y, true);
-            for (double x : {b.x, b.br().x}) add(x, b.y, x, b.br().y, true);
+            for (double y : {b.y, b.br().y}) add(b.x, y, b.br().x, y, Origin::CellEdge);
+            for (double x : {b.x, b.br().x}) add(x, b.y, x, b.br().y, Origin::CellEdge);
         }
     for (const auto& line : lines.segments) {
         if (line.angle != 0) continue;
         const auto& e = line.endpoints;
-        add(e[0] / scale, e[1] / scale, e[2] / scale, e[3] / scale, false);
+        add(e[0] / scale, e[1] / scale, e[2] / scale, e[3] / scale, Origin::DetectedLine);
     }
     Axis x{grid_edges(std::move(xs))}, y{grid_edges(std::move(ys))};
     // Use the same point tolerance as export, then sample in pixel coordinates.
@@ -115,16 +119,20 @@ std::vector<Structure> analyze_structure(const Grid& grid, const line_detection:
         if (a > b) std::swap(a, b);
         ++events[a].strokes;
         --events[b].strokes;
-        events[a].faces += r.face;
-        events[b].faces -= r.face;
+        const bool face = r.origin == Origin::CellEdge;
+        events[a].faces += face;
+        events[b].faces -= face;
     }
     auto rows = spans(horizontal), columns = spans(vertical);
     split_crossings(rows, columns);
     std::map<Point, Vertex> graph;
     const cv::Rect page({}, gray.size());
-    auto connect = [&](const Span& span, bool row) {
+    enum class Track { Row, Column };
+    const auto connect = [&](const Span& span, Track track) {
+        constexpr int max_dark_ink_shade = 200;
+        const bool row = track == Track::Row;
         const cv::Point normal = row ? cv::Point(0, tolerance) : cv::Point(tolerance, 0);
-        auto point = [&](int p) { return row ? Point{p, span.axis} : Point{span.axis, p}; };
+        const auto point = [&](int p) { return row ? Point{p, span.axis} : Point{span.axis, p}; };
         int a = span.start;
         for (int b : span.cuts) {
             if (a == b) continue;
@@ -146,7 +154,7 @@ std::vector<Structure> analyze_structure(const Grid& grid, const line_detection:
                     if (!mask.at<uchar>(q)) continue;
                     const int ink = gray.at<uchar>(q);
                     // As in geometry_window, allow pale ink darker than both flanks.
-                    if (ink <= 200 ||
+                    if (ink <= max_dark_ink_shade ||
                         (page.contains(q - normal) && page.contains(q + normal) &&
                          ink + binarization::rule_contrast <=
                              std::min(gray.at<uchar>(q - normal), gray.at<uchar>(q + normal)))) {
@@ -158,8 +166,8 @@ std::vector<Structure> analyze_structure(const Grid& grid, const line_detection:
             a = b;
         }
     };
-    for (const auto& s : rows) connect(s, true);
-    for (const auto& s : columns) connect(s, false);
+    for (const auto& s : rows) connect(s, Track::Row);
+    for (const auto& s : columns) connect(s, Track::Column);
     for (const auto& group : grid)
         for (const auto& cell : group)
             ++graph[{x.snap(cell.bounds.x * scale), y.snap(cell.bounds.y * scale)}].cells;

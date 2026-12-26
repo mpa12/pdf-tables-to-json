@@ -1,5 +1,6 @@
-#include "pdf/raster_writer.h"
 #pragma once
+#include "pdf/coordinates.h"
+#include "pdf/raster_writer.h"
 #include <opencv2/imgproc.hpp>
 #include "image/line_detection.h"
 #include <poppler/cpp/poppler-document.h>
@@ -19,7 +20,7 @@
 
 namespace parsing::red_lines_pdf {
 namespace fs = std::filesystem;
-constexpr double dpi = 300.0;
+constexpr double dpi = pdf::default_dpi;
 constexpr double minimum_fraction = 0.10;
 cv::Mat highlight_lines(const cv::Mat& image);
 using pdf::append_page;

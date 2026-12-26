@@ -1,6 +1,9 @@
 #include "tables/pdf_extract_tables_from_text_layer.h"
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <poppler/cpp/poppler-document.h>
+#include <memory>
+#include <stdexcept>
 
 using namespace parsing::tables_to_json;
 

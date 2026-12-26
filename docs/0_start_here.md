@@ -1,6 +1,6 @@
 # Developer documentation
 
-The library uses visible cell borders to find tables in PDFs. It reads Russian and English text with OCR and exports the tables as JSON. In the examples, replace `input.pdf` with your own PDF and choose a new filename for `tables.json`.
+The library uses visible cell borders to find tables in PDFs. Fast extraction reuses PDF words when the ink supports them and runs Russian and English OCR where needed. It exports tables as JSON. In the examples, replace `input.pdf` with your own PDF and choose a new filename for `tables.json`.
 
 ## Contents
 
@@ -17,11 +17,12 @@ The library uses visible cell borders to find tables in PDFs. It reads Russian a
 | 9 | [Table export](9_pdf_extract_tables_from_text_layer.md) | Reconstruct cells and understand the output schema |
 | 10 | [Contributing](10_contributing.md) | Set up development, run checks, and prepare pull requests |
 | 11 | [Debian packaging](11_packaging.md) | Build, install, and distribute native Debian packages |
-| 12 | [Quality measurements](12_quality.md) | Compare extractions with a baseline or reviewed labels and measure processing costs |
+| 12 | [Quality measurements](12_quality.md) | Read page and OCR diagnostics and distinguish stability from accuracy |
+| 13 | [Performance](13_performance.md) | Compare wall time, peak memory and output across worker counts |
 
 For PHP and Laravel integration, see the [PHP binding](https://github.com/mpa12/pdf-tables-to-json-php).
 
-For development setup, tests, formatting, and pull requests, see the [contributor guide](10_contributing.md).
+See the [contributor guide](10_contributing.md) for Docker builds, tests, formatting, [local analysis](10_contributing.md#local-analysis) and C++ conventions.
 
 ## Choose a command
 

@@ -6,7 +6,7 @@
 
 Run commands from the repository root. Use Docker for local development. You don’t need to install CMake or PDF and OCR libraries on your machine.
 
-Save your PDF as `documents/input.pdf` before running the commands below. The first build needs internet access to download dependencies and the OCR models pinned in the Dockerfile.
+For a quick run, save your PDF as `documents/input.pdf`. After C++ changes, run the [formatting check](#formatting) before any project build, including Compose. The first build needs internet access to download dependencies and the OCR models pinned in the Dockerfile.
 
 ```bash
 LOCAL_UID=$(id -u) LOCAL_GID=$(id -g) docker compose up -d --build
@@ -31,8 +31,8 @@ docker build --target build --progress plain -t pdf-tools:dev-build .
 The build runs CTest automatically. To rerun a category or selected cases from the resulting image:
 
 ```bash
-docker run --rm pdf-tools:dev-build ctest --test-dir /build -L unit --output-on-failure
-docker run --rm pdf-tools:dev-build ctest --test-dir /build -R '^table_extraction\.' --output-on-failure
+docker run --rm --network none pdf-tools:dev-build ctest --test-dir /build -L unit --output-on-failure
+docker run --rm --network none pdf-tools:dev-build ctest --test-dir /build -R '^table_extraction\.' --output-on-failure
 ```
 
 Tests use GoogleTest and GoogleMock and link core libraries, not implementation `.cpp` files. Add coverage alongside the affected behavior:
@@ -46,26 +46,87 @@ Generate test images and PDFs so tests run without `documents/`. Use standard as
 
 ## Formatting
 
-C++ uses clang-format **14**. For the C++ formatting script, install CMake and clang-format 14 on the host; native PDF dependencies and a configured build are not needed.
+After adding, editing or renaming C++ files, **check formatting after the last edit and before building the project**. The `analysis` stage adds clang-format 14 and clang-tidy 14 to `development`. Neither stage contains the checkout. Mount it at `/src`, including `.clang-format` and `.clang-tidy`. No configured build is needed for formatting.
 
 ```bash
-# Check formatting.
-cmake -P cmake/Format.cmake
-
-# Apply formatting.
-cmake -DFIX=ON -P cmake/Format.cmake
+docker build --target analysis --progress plain -t pdf-tools:analysis .
+docker run --rm --network none -v "$PWD:/src:ro" pdf-tools:analysis cmake -P cmake/Format.cmake
 ```
 
-Keep formatting-only changes separate from unrelated behavior changes. See [formatter options](1_build_and_usage.md#code-style-checks).
+To fix individual files, mount the source writable and pass only the paths you changed. For example, if you edited `src/pdf/render.cpp`:
+
+```bash
+docker run --rm --network none -u "$(id -u):$(id -g)" -v "$PWD:/src" \
+    pdf-tools:analysis clang-format-14 -i src/pdf/render.cpp
+docker run --rm --network none -v "$PWD:/src:ro" pdf-tools:analysis cmake -P cmake/Format.cmake
+```
+
+The [full formatting command](1_build_and_usage.md#code-style-checks) with `-DFIX=ON` can change unrelated files. Review changes and rerun the check. A successful build does not replace it.
+
+## Local analysis
+
+All four switches in [Analysis.cmake](../cmake/Analysis.cmake) default to `OFF`. They apply to project libraries and executables, including tests, not imported dependencies. Keep them off for releases, packaging and [performance comparisons](13_performance.md). **ASan/UBSan and TSan are mutually exclusive.** Use a fresh build directory per mode. CMake checks compiler support and links a probe for sanitizer modes, but a successful link does not prove the runtime can start.
+
+Use Bash from the project root. Build the `analysis` image above first. The helper below runs each check in a new container with its own disposable `/tmp/check`. Source changes are visible through the read-only mount. No binaries are copied into the checkout.
+
+```bash
+docker build --target development --progress plain -t pdf-tools:development .
+check_build() {
+    local image=$1
+    shift
+    docker run --rm --network none -u "$(id -u):$(id -g)" -v "$PWD:/src:ro" \
+        -e OMP_THREAD_LIMIT=1 -e UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+        "$image" sh -ec '
+            cmake -S . -B /tmp/check -DCMAKE_BUILD_TYPE=Debug "$@"
+            cmake --build /tmp/check --parallel 2
+            ctest --test-dir /tmp/check --output-on-failure
+        ' check "$@"
+}
+```
+
+Run the modes separately in that shell:
+
+```bash
+check_build pdf-tools:development -DPDF_TOOLS_STRICT_WARNINGS=ON
+check_build pdf-tools:analysis -DPDF_TOOLS_CLANG_TIDY=ON
+check_build pdf-tools:development -DPDF_TOOLS_ASAN_UBSAN=ON -DCMAKE_EXE_LINKER_FLAGS=-no-pie
+```
+
+- **Strict warnings** add `-Wshadow`, `-Wformat=2` and `-Wfloat-conversion`, not `-Werror`. Review compiler output even on success.
+- **clang-tidy** runs during compilation using the [project checks](../.clang-tidy). CMake verifies that the check list loads. If needed, set `PDF_TOOLS_CLANG_TIDY_EXECUTABLE` to an executable path inside the container. A local clang-tidy 14 run completed with four reviewed integer-division warnings: the render width limit, two fixture row indices and a stepped grayscale fixture. These divisions intentionally discard the remainder. Check new diagnostics separately.
+- **ASan/UBSan** checks memory access and undefined behavior. On the local Debian 12 GCC runner, even a minimal position-independent sanitizer executable sometimes failed at startup. The example uses `-no-pie` only for this diagnostic build. It allowed the suite to run with leak checks enabled. Cairo fixture tests use a [test-only main](../tests/support/cairo_test_main.cpp) to release Cairo and Fontconfig caches after testing. No production cleanup or leak suppression is required.
+
+**ThreadSanitizer** needs a compatible runner. To focus on worker handling, defer test discovery and run the two test executables directly. This checks both exit statuses even if one process fails:
+
+```bash
+docker run --rm --network none -u "$(id -u):$(id -g)" -v "$PWD:/src:ro" \
+    -e OMP_THREAD_LIMIT=1 pdf-tools:development sh -ec '
+        cmake -S . -B /tmp/tsan -DCMAKE_BUILD_TYPE=Debug -DPDF_TOOLS_TSAN=ON \
+            -DCMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_MODE=PRE_TEST
+        cmake --build /tmp/tsan --parallel 2 --target test_pdf_extract_tables test_page_processing
+        status=0
+        for test in test_pdf_extract_tables test_page_processing; do
+            /tmp/tsan/bin/"$test" --gtest_filter="*Workers:*Worker*" || status=$?
+        done
+        exit "$status"
+    '
+```
+
+The local TSan binaries built and linked, but both exited 66 with `ThreadSanitizer: unexpected memory mapping` before any tests ran. `PRE_TEST` defers discovery; it does not fix that startup failure. There is **no race verdict**. Retry on a compatible runner without weakening the host or container security settings.
+
+## C++ conventions
+
+- Use C++17 and include the headers you use directly. Keep algorithms in `src/` and CLI adapters in `apps/`. Link core targets instead of including `.cpp` files.
+- Name thresholds close to their use and state the units. Prefer named policies or scoped enums over unexplained flags. Preserve rounding order and inclusive boundaries in geometry code. Test values just inside and outside each limit.
+- Make ownership clear. Use RAII for files, pages, images and engine state. Borrow read-only inputs by const reference. Document writable image views, buffer lifetimes and in-place changes. Check returned status and stream errors. Cleanup must not throw while an exception is in flight.
+- Keep small tests independent of local PDFs. Use GoogleTest assertions and GoogleMock matchers. Cover output order, empty results and failure paths as well as successful extraction.
 
 ## Making changes
-
-Keep algorithms in `src/`; `apps/` should remain thin CLI adapters. Follow the existing naming, formatting, and module boundaries.
 
 Preserve these public contracts:
 
 - Fast processing writes a JSON array to stdout, creates no intermediate files, and preserves source-page order. JSON `page` is the retained-page index, not the original PDF page number.
-- File-oriented tools do not overwrite existing outputs. Paths are relative in positional mode and absolute in protocol requests.
+- File-oriented tools do not overwrite existing outputs. Positional file tools require relative inputs. The fast CLI also accepts absolute inputs. Protocol paths are absolute.
 - OCR words and images must use the same transformed coordinate frame and DPI. OCR engines are worker-local, never shared concurrently.
 - Fast and debug pipelines share algorithms but need not produce identical OCR text.
 
@@ -87,6 +148,6 @@ Keep each pull request focused. Include:
 - Documentation updates for changed installation steps, options, or output contracts.
 - For OCR or table-detection changes, a reproducible synthetic case or a shareable document with expected and actual results. Do not upload confidential documents.
 
-Before submitting, run the native Docker build for C++ changes and the formatting check. Changes crossing the protocol boundary also need verification in the affected client repository. CI checks native tests and C++ formatting; external PDF regressions may remain skipped without their fixtures.
+Before submitting C++ changes, check formatting first, then run the native Docker build. Changes crossing the protocol boundary also need verification in the affected client repository. CI checks native tests and C++ formatting; external PDF regressions may remain skipped without their fixtures.
 
 For packaging changes, see the separate [Debian packaging guide](11_packaging.md).

@@ -1,6 +1,8 @@
 #pragma once
 #include "ocr/cell_layout.h"
+#include <cstddef>
 #include <string>
+#include <vector>
 
 namespace parsing::text_layer_pdf {
 enum class Preparation { Cleaned, Gray, Otsu };
@@ -24,5 +26,12 @@ struct Candidate {
 };
 constexpr size_t max_attempts = 3;
 void evaluate(Candidate& result, const CellLayout& layout, int dpi);
-size_t select_candidate(const std::vector<Candidate>& candidates);
+// Compare literal OCR text before clipping. A rejected first reading still has its raw text;
+// only a nonempty, accepted retry can change it. Confidence alone is not a text change.
+[[nodiscard]] inline bool retry_changed_reading(const Candidate& first, const Candidate& winner) {
+    return winner.preparation != Preparation::Cleaned && !winner.below_confidence &&
+           !winner.text.empty() && winner.text != first.text;
+}
+// Returns an index into a nonempty first-pass + retries sequence.
+[[nodiscard]] size_t select_candidate(const std::vector<Candidate>& candidates);
 } // namespace parsing::text_layer_pdf

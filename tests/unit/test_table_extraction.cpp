@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <opencv2/imgproc.hpp>
 #include "tables/pdf_extract_tables_from_text_layer.h"
 using namespace parsing::tables_to_json;
 #include <sstream>
@@ -47,6 +48,14 @@ TEST(TableExtraction, RepairsOnlySourceSupportedJunctions) {
     open_junction(cv::Rect(682, 200, 18, 1)).setTo(cv::Scalar(255, 255, 255));
     EXPECT_NE(extract_tables({}, open_junction), (extract_tables({}, intact_junction)))
         << "An unsupported open border is not repaired";
+}
+
+TEST(TableExtraction, SignOffsetIsInclusiveButGapAndHeightLimitsAreExclusive) {
+    const Word number{40, 10, 90, 30, "123"};
+    EXPECT_EQ(cell_text({number, {15, 25, 21, 27, "-"}}), "- 123");
+    EXPECT_EQ(cell_text({number, {15, 26, 21, 28, "-"}}), "123\n-");
+    EXPECT_EQ(cell_text({number, {15, 25, 20, 27, "-"}}), "123\n-");
+    EXPECT_EQ(cell_text({number, {15, 21, 21, 31, "-"}}), "123\n-");
 }
 
 TEST(TableExtraction, KeepsThinSignsOnTheDigitLineInEitherVerticalOrder) {
@@ -117,7 +126,7 @@ TEST(TableExtraction, ReportsAndResetsOmittedWordsWithoutRules) {
         << "No whitespace fallback without rules";
     EXPECT_EQ(stats.omitted_words, words.size())
         << "Omitted words are reported without diagnostics";
-    extract_tables({}, image, 72, &stats);
+    EXPECT_TRUE(extract_tables({}, image, 72, &stats).empty());
     EXPECT_EQ(stats.omitted_words, 0) << "Extraction statistics are reset for each call";
 }
 

@@ -1,3 +1,4 @@
+#include "io/files.h"
 #include "io/subprocess.h"
 #include "pipeline/pdf_extract_tables_debug.h"
 
@@ -7,8 +8,8 @@ void run_stage(const fs::path& executable, const fs::path& input) {
     const std::string command = executable.string();
     const std::string argument = input.string();
     std::cout << "Running: " << executable.filename().string() << " " << argument << std::endl;
-    const int status = io::run_process(command, {argument}, false, "Cannot start process.",
-                                       "Cannot wait for process.");
+    const int status = io::run_process(command, {argument}, io::ExecutableLookup::ExactPath,
+                                       "Cannot start process.", "Cannot wait for process.");
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
         throw std::runtime_error(
             executable.filename().string() +
@@ -18,9 +19,7 @@ void run_stage(const fs::path& executable, const fs::path& input) {
 }
 
 void process_pdf_debug(const fs::path& input, const fs::path& binaries) {
-    if (input.is_absolute() || !fs::is_regular_file(input)) {
-        throw std::runtime_error("Pass a relative path to an existing PDF file.");
-    }
+    io::require_relative_pdf(input);
     const fs::path contrast = fs::path("output/contrast_docs") / input.filename();
     const fs::path denoised = fs::path("output/denoise_docs") / input.filename();
     const fs::path rotated = fs::path("output/rotated_docs") / input.filename();

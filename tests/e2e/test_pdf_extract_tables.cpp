@@ -2,6 +2,7 @@
 #include "pdf/raster_writer.h"
 #include "support/working_directory.h"
 #include <gtest/gtest.h>
+#include <opencv2/imgproc.hpp>
 #include <nlohmann/json.hpp>
 #include <cairo/cairo-pdf.h>
 #include <fstream>
@@ -253,14 +254,18 @@ TEST(ProcessPdf, RejectsInvalidWorkerCounts) {
     ASSERT_NO_FATAL_FAILURE(fixture("blank.pdf", false));
     for (size_t workers : {0, 33}) {
         SCOPED_TRACE(workers);
-        EXPECT_THROW(process_pdf("blank.pdf", workers), std::exception);
+        std::ostringstream out;
+        EXPECT_THROW(write_result(out, process_pdf("blank.pdf", workers)), std::exception);
+        EXPECT_TRUE(out.str().empty());
     }
 }
 
 TEST(ProcessPdf, RejectsInvalidPdfWithoutCreatingOutputDirectory) {
     test_support::WorkingDirectory directory;
     std::ofstream("invalid.pdf") << "not a PDF";
-    EXPECT_THROW(process_pdf("invalid.pdf", 2), std::exception);
+    std::ostringstream out;
+    EXPECT_THROW(write_result(out, process_pdf("invalid.pdf", 2)), std::exception);
+    EXPECT_TRUE(out.str().empty());
     EXPECT_FALSE(fs::exists("output"));
 }
 } // namespace

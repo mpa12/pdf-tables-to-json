@@ -1,5 +1,6 @@
 #include "tables/borderless.h"
 #include <gtest/gtest.h>
+#include <algorithm>
 
 namespace {
 using namespace parsing::tables_to_json;

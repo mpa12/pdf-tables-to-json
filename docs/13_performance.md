@@ -1,12 +1,96 @@
 # Fast pipeline performance
 
-## Scope and method
+[Start here](0_start_here.md) · [Quality and diagnostics](12_quality.md) · [Contributing](10_contributing.md)
+
+## Compare two builds
+
+Measure **ordinary positional** `pdf_extract_tables`, not the debug pipeline, protocol adapter or `table_quality measure`. The latter can run extra structure analysis and excludes serialization. Use two Release build images with all [analysis options](10_contributing.md#local-analysis) off. The build stage has the pinned OCR models, installed tools and the test-only comparator. The example uses Python 3 inside the Linux build image for the clock and per-child resource usage, not as a project dependency.
+
+Use Bash from the project root. Stop on any failed command. Put the exact PDF or fixed page sample in `documents/input.pdf`. If you make a sample, record the source hashes, page ranges and order, then reuse the **same file**. Keep input, stderr and output private. Use fresh tags and a new directory for each comparison. Never rebuild over the reference image or redirect into a previous run.
+
+```bash
+mkdir -p output
+run=$(mktemp -d "$PWD/output/bench-XXXXXX")
+before="pdf-bench:before-${run##*-}"
+after="pdf-bench:after-${run##*-}"
+docker build --target build --progress plain -t "$before" .
+# After making the change and checking formatting, in the same shell:
+docker build --target build --progress plain -t "$after" .
+```
+
+Run on an idle machine, one container at a time. Use identical CPU and memory limits that fit the host. Record the CPU model, kernel, Docker limits and any other load. Keep the same compiler, libraries, DPI (300), thread settings and models. Check the image IDs and the recorded hashes before interpreting differences. The CLI limits OpenCV threading; set `OMP_THREAD_LIMIT=1` before launching it.
+
+```bash
+bench() {
+    local image=$1 side=$2
+    mkdir "$run/$side" || return 1
+    docker image inspect --format '{{.Id}}' "$image" > "$run/$side/image.id" || return 1
+    docker run --rm -i --network none --cpus=8 --memory=6g --memory-swap=6g \
+        -u "$(id -u):$(id -g)" -e OMP_THREAD_LIMIT=1 \
+        -v "$PWD/documents/input.pdf:/input.pdf:ro" -v "$run/$side:/results" \
+        "$image" python3 -I - <<'PY'
+import hashlib, json, os, statistics, subprocess, time
+from pathlib import Path
+out = Path('/results')
+with (out / 'environment').open('x') as log:
+    for cmd in [['uname', '-a'], ['g++', '--version'], ['pdf_extract_tables', '--version'],
+                ['dpkg-query', '-W', 'libtesseract5', 'libopencv-core406', 'libpoppler-cpp0v5'],
+                ['sha256sum', '/input.pdf', '/usr/share/tesseract-ocr/5/tessdata/rus.traineddata',
+                 '/usr/share/tesseract-ocr/5/tessdata/eng.traineddata']]:
+        subprocess.run(cmd, stdout=log, check=True)
+for workers in (1, 2, 4):
+    times, peaks = [], []
+    for i in range(6):
+        name = f'w{workers}-{i}'
+        path = out / (name + '.json')
+        with path.open('xb') as stdout, (out / (name + '.stderr')).open('xb') as stderr:
+            start = time.monotonic_ns()
+            child = subprocess.Popen(['pdf_extract_tables', '/input.pdf', str(workers)],
+                                     stdout=stdout, stderr=stderr)
+            _, status, usage = os.wait4(child.pid, 0)
+            seconds = (time.monotonic_ns() - start) / 1e9
+            child.returncode = os.waitstatus_to_exitcode(status)
+        peak = usage.ru_maxrss / 1024
+        raw = path.read_bytes()
+        print(name, child.returncode, seconds, peak, hashlib.sha256(raw).hexdigest(), flush=True)
+        if child.returncode or not isinstance(json.loads(raw), list):
+            raise SystemExit('Failed extraction: ' + name)
+        if i:
+            times.append(seconds)
+            peaks.append(peak)
+    print('medians', workers, statistics.median(times), statistics.median(peaks))
+PY
+}
+bench "$before" before > "$run/before.log" && bench "$after" after > "$run/after.log"
+```
+
+Stop on failure. Each individual run line records the worker count and run index, exit code, elapsed seconds, peak MiB and stdout SHA-256. Index 0 is a warm-up for each worker count. Report the two medians over runs 1–5 separately and keep the raw values to show variation. Wall time runs from just before process launch through child exit, including stdout writes, not Docker startup. Linux `wait4` reports the individual child's maximum RSS in KiB. Divide by 1024 for MiB. This is not a sum across runs or a container memory measurement.
+
+Compare every stdout file with the same reference, including across worker counts. This check also validates the table arrays with the [baseline comparator](12_quality.md#reading-a-comparison). Exit 0 from that comparator means it produced a report, **not** that the arrays match.
+
+```bash
+docker run --rm --network none -u "$(id -u):$(id -g)" -v "$run:/runs:ro" "$after" sh -ec '
+    ref=/runs/before/w1-0.json
+    for file in /runs/before/w*.json /runs/after/w*.json; do
+        /build/bin/table_quality baseline "$ref" "$file" > /dev/null
+        cmp "$ref" "$file" || { printf "Different output: %s\n" "$file"; exit 1; }
+    done
+'
+```
+
+If bytes differ, save the comparator report for each differing pair and inspect the arrays, diagnostics and stderr before attributing a speed change to an optimization. Compare medians at the **same** worker count: `100 * (after / before - 1)` is the percentage change for a positive baseline. A negative value means less time or memory. Compare one-worker time to N-worker time **within** a version for speedup. Identical predictions show stability on that input, not accuracy or a general performance guarantee.
+
+## Historical measurements
+
+The measurements below are from an earlier experiment, **not** a rerun of the procedure above and not results for the current refactoring.
+
+### Scope and method
 
 The baseline was a copy of the working tree before the performance changes, including uncommitted alignment and column profile work. Both versions ran on the same local `documents/1.pdf` (35 pages, SHA-256 `b140adf147224c93f7d2e324c23459ef975cd2147501700d09dc249f133e7cd0`). The Docker build environment had 8 logical CPUs, Release builds, the pinned `rus+eng` models, 300 DPI, `OMP_THREAD_LIMIT=1` and one OpenCV thread per operation. Each version ran once per worker count, in sequence, in fresh CLI processes. This is a local comparison, not a throughput guarantee.
 
-Temporary copies of the sources used steady-clock scope timers with one stderr record per event. No probes were added to the shipped code. Wall time includes process startup, work, writing stdout to a file and shutdown. Peak RSS is the child process high-water mark (`ru_maxrss` in KiB divided by 1024), not container memory. For uninstrumented comparisons, run `OMP_THREAD_LIMIT=1 pdf_extract_tables documents/1.pdf N` in each image for N = 1, 2, 4 and compare stdout with `cmp`. Use the [quality tool](12_quality.md) for per-page decisions, not CLI timings: diagnostic mode also computes structural evidence.
+Temporary copies of the sources used steady-clock scope timers with one stderr record per event. No probes were added to the shipped code. Wall time includes process startup, work, writing stdout to a file and shutdown. Peak RSS is the child process high-water mark (`ru_maxrss` in KiB divided by 1024), not container memory. The [comparison above](#compare-two-builds) uses no stage timers.
 
-## Results
+### Results
 
 | Workers | Wall seconds before → after | Time saved | Peak MiB before → after | RSS saved | Speedup vs one worker, before → after |
 |---:|---:|---:|---:|---:|---:|
@@ -16,7 +100,7 @@ Temporary copies of the sources used steady-clock scope timers with one stderr r
 
 All six outputs were identical: 102,420 bytes, 56 tables, 4,656 cells, SHA-256 `733c14d3de3e4575c5650b9c32c3a1d52c81bc747bed511a55c0b98fa82f7325`. This checks stability, not transcription accuracy. Each run made 4,552 initial calls and 914 retries (5,466 total). Engine initialization counts were 1, 2 and 4, respectively.
 
-## Stage timings
+### Stage timings
 
 Values are accumulated elapsed seconds across workers, before → after. Do not sum columns: workers overlap, and alignment includes its own line detection. These measurements predate the change that defers PDF word extraction until a grid is found. The original render scope includes native word extraction and copying the render or converting it to grayscale under the lock, not lock wait. Binarization includes the old expansion to BGR. Geometry repair covers rule junctions and scratch removal. Cell detection includes contour processing and logical indexing. First readings include evaluation; retries include crop preparation and evaluation. Page image setup moved from per-cell loading to the first reading. Timers do not cover every operation.
 
@@ -38,7 +122,7 @@ Values are accumulated elapsed seconds across workers, before → after. Do not 
 
 The main saving was in first readings. Single-worker retries took 2.31 s longer; skew and line detection were also slightly slower in that run. Initialization took longer at one and four workers. Four-worker relative scaling fell slightly despite lower absolute time. One sample cannot distinguish persistent regressions from run-to-run variation.
 
-## Decisions and limits
+### Decisions and limits
 
 - Keep the rendered page only until conversion to owned grayscale. Denoise the thresholded buffer in place and release border masks before OCR. Only active workers hold rasters; results remain ordered in memory until all workers finish.
 - Keep full-page geometry: length cutoffs depend on page size and rotation changes the coordinate frame. The 10% and 2% passes cannot share final segments: filtering precedes track merging, duplicate removal and corner adjustment. Corner pairs and skew support can take quadratic time in segment count. The skew support pass is capped at 1,024 votes.

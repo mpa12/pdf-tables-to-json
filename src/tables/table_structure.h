@@ -1,5 +1,7 @@
 #pragma once
 #include "tables/pdf_extract_tables_from_text_layer.h"
+#include <cstddef>
+#include <vector>
 
 namespace parsing::tables_to_json {
 enum class Confidence { unlikely, ambiguous, strong };
@@ -10,6 +12,8 @@ struct Structure {
     double support = 0, open_fraction = 0, margin = 0;
 };
 // Source grayscale, repaired mask and detected segments share the same pixel frame.
-std::vector<Structure> analyze_structure(const Grid& grid, const line_detection::Result& lines,
-                                         const cv::Mat& mask, const cv::Mat& gray, double dpi);
+[[nodiscard]] std::vector<Structure> analyze_structure(const Grid& grid,
+                                                       const line_detection::Result& lines,
+                                                       const cv::Mat& mask, const cv::Mat& gray,
+                                                       double dpi);
 } // namespace parsing::tables_to_json

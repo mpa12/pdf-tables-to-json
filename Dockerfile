@@ -7,7 +7,7 @@ RUN mkdir /models && for language in rus eng; do \
         -o "/models/${language}.traineddata" || exit 1; \
     done
 
-FROM debian:bookworm-slim AS build
+FROM debian:bookworm-slim AS development
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     g++ cmake make pkg-config libgtest-dev libgmock-dev libopencv-dev libpoppler-cpp-dev libcairo2-dev nlohmann-json3-dev \
@@ -16,6 +16,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=ocr-models /models/ /usr/share/tesseract-ocr/5/tessdata/
 WORKDIR /src
+
+# Local checks only. Mount the sources read-only at /src and build out of tree.
+FROM development AS analysis
+RUN apt-get update && apt-get install -y --no-install-recommends clang-tidy-14 clang-format-14 \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM development AS build
 COPY CMakeLists.txt README.md ./
 COPY cmake cmake/
 COPY apps apps/

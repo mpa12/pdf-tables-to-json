@@ -1,0 +1,29 @@
+#pragma once
+#include "pdf/pdf_deskew.h"
+#include "tables/table_structure.h"
+#include <cstddef>
+#include <optional>
+#include <vector>
+
+namespace parsing::process_pdf::detail {
+struct GridSelection {
+    bool kept = false;
+    bool adaptive = false;
+    cv::Mat binary, mask;
+    tables_to_json::Grid grid;
+    line_detection::Result lines;
+    std::optional<rotate_pdf::Rotation> transform;
+
+    [[nodiscard]] size_t largest_group() const noexcept;
+    // Shares pixels with gray or the cached rotation. Finish structure analysis
+    // before OCR modifies those pixels and releases the mask.
+    [[nodiscard]] cv::Mat aligned_source(const cv::Mat& gray);
+    [[nodiscard]] std::vector<tables_to_json::Structure>& ensure_structure(const cv::Mat& gray);
+
+  private:
+    cv::Mat aligned_;
+    std::optional<std::vector<tables_to_json::Structure>> components_;
+};
+
+[[nodiscard]] GridSelection select_grid(const cv::Mat& gray);
+} // namespace parsing::process_pdf::detail

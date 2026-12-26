@@ -1,9 +1,9 @@
 #include "compare.h"
-#include "pipeline/pdf_extract_tables.h"
+#include "report.h"
 #include "io/cli_integer.h"
 #include <chrono>
 #include <fstream>
-#include <sstream>
+#include <iostream>
 
 namespace {
 using Json = nlohmann::json;
@@ -21,35 +21,7 @@ Json measure(const char* path, size_t workers) {
     const auto start = Clock::now();
     const auto result = measure_pdf(path, workers, pages);
     const std::chrono::duration<double, std::milli> elapsed = Clock::now() - start;
-    Json details = Json::array();
-    PageMetrics total;
-    for (size_t i = 0; i < pages.size(); ++i) {
-        const auto& p = pages[i];
-        total.ocr_calls += p.ocr_calls;
-        total.native_cells += p.native_cells;
-        total.skipped_empty += p.skipped_empty;
-        total.ocr_retries += p.ocr_retries;
-        total.retried_cells += p.retried_cells;
-        details.push_back({{"sourcePage", i + 1},
-                           {"kept", result[i].kept},
-                           {"ms", p.milliseconds},
-                           {"ocrCalls", p.ocr_calls},
-                           {"nativeCells", p.native_cells},
-                           {"skippedEmpty", p.skipped_empty},
-                           {"retriedCells", p.retried_cells},
-                           {"ocrRetries", p.ocr_retries}});
-    }
-    std::ostringstream out;
-    write_result(out, result);
-    return {{"workers", workers},
-            {"totalMs", elapsed.count()},
-            {"pages", std::move(details)},
-            {"ocrCalls", total.ocr_calls},
-            {"nativeCells", total.native_cells},
-            {"skippedEmpty", total.skipped_empty},
-            {"retriedCells", total.retried_cells},
-            {"ocrRetries", total.ocr_retries},
-            {"result", Json::parse(out.str())}};
+    return quality::make_report(result, pages, workers, elapsed.count());
 }
 } // namespace
 

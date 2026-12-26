@@ -7,6 +7,10 @@ namespace line_detection {
 struct Options {
     double minimum_fraction;
     bool inclusive;
+
+    [[nodiscard]] static constexpr Options at_least(double fraction) noexcept {
+        return {fraction, true};
+    }
 };
 
 // Two endpoints of the centerline, in image pixel coordinates. Thickness is

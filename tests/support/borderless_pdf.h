@@ -1,6 +1,8 @@
 #pragma once
 #include "tables/borderless.h"
 #include <cairo/cairo-pdf.h>
+#include <memory>
+#include <stdexcept>
 
 namespace test_support {
 using parsing::tables_to_json::Table;

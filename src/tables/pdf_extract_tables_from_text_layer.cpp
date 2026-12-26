@@ -1,13 +1,22 @@
+#include "tables/pdf_extract_tables_from_text_layer.h"
+#include "pdf/coordinates.h"
 #include "pdf/render.h"
 #include "io/files.h"
-#include <map>
+#include <opencv2/imgproc.hpp>
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <iostream>
+#include <iterator>
 #include <limits>
+#include <map>
 #include <tuple>
-#include "tables/pdf_extract_tables_from_text_layer.h"
+#include <utility>
 
 namespace parsing::tables_to_json {
 
 std::vector<TextLine> make_lines(std::vector<Word> words) {
+    constexpr double line_separation_ratio = 0.45;
     std::sort(words.begin(), words.end(),
               [](const Word& a, const Word& b) { return (a.top + a.bottom) < (b.top + b.bottom); });
     std::vector<TextLine> lines;
@@ -16,18 +25,23 @@ std::vector<TextLine> make_lines(std::vector<Word> words) {
         const double height = word.bottom - word.top;
         // A thin leading minus can sit just off the center of the digit box.
         const auto signed_number = [](const Word& sign, const Word& digits) {
+            constexpr double max_sign_height_ratio = 0.5;
+            // Compare sums of edges (twice the vertical centers) without rounding.
+            constexpr double max_doubled_offset_ratio = 0.6;
             const double h = digits.bottom - digits.top;
             const double gap = digits.left - sign.right;
             return (sign.text == "-" || sign.text == "−") && gap >= 0 && gap < h &&
-                   sign.bottom - sign.top < 0.5 * h &&
+                   sign.bottom - sign.top < max_sign_height_ratio * h &&
                    digits.text.find_first_of("0123456789") == 0 &&
-                   std::abs(sign.top + sign.bottom - digits.top - digits.bottom) <= 0.6 * h;
+                   std::abs(sign.top + sign.bottom - digits.top - digits.bottom) <=
+                       max_doubled_offset_ratio * h;
         };
         const bool beside_sign = !lines.empty() && lines.back().words.size() == 1 &&
                                  (signed_number(word, lines.back().words.front()) ||
                                   signed_number(lines.back().words.front(), word));
-        if (lines.empty() || (!beside_sign && center - lines.back().center >
-                                                  0.45 * std::min(height, lines.back().height))) {
+        if (lines.empty() ||
+            (!beside_sign && center - lines.back().center >
+                                 line_separation_ratio * std::min(height, lines.back().height))) {
             lines.push_back({center, height, {}});
         }
         auto& line = lines.back();
@@ -43,6 +57,10 @@ std::vector<TextLine> make_lines(std::vector<Word> words) {
 }
 
 namespace {
+constexpr int min_cell_points = 3;
+constexpr double min_cell_fill_ratio = 0.85;
+
+enum class Axis { X, Y };
 struct Boundary {
     double position, limit;
     size_t* index;
@@ -50,7 +68,8 @@ struct Boundary {
 
 // Bounding boxes of neighboring contours can overlap at a tilted or thick rule.
 // Trim only the logical end, never the physical box used by OCR and export.
-void index_axis(std::vector<Boundary>& edges, const std::vector<GridCell>& group, bool horizontal) {
+void index_axis(std::vector<Boundary>& edges, const std::vector<GridCell>& group, Axis axis) {
+    const bool horizontal = axis == Axis::X;
     std::vector<size_t> starts;
     for (size_t i = 0; i < edges.size(); i += 2) starts.push_back(i);
     const auto by_position = [&](size_t i, size_t j) {
@@ -127,28 +146,29 @@ void index_cells(std::vector<GridCell>& group) {
         ys.push_back({b.y, end.y, &r.row});
         ys.push_back({end.y, inf, &r.rowspan});
     }
-    index_axis(xs, group, true);
-    index_axis(ys, group, false);
+    index_axis(xs, group, Axis::X);
+    index_axis(ys, group, Axis::Y);
     // Sweep half-open rectangles. End events precede starts at shared borders.
     // Until validation succeeds the span fields hold exclusive end indices.
+    enum class Edge { End, Start };
     struct Event {
         size_t row;
-        bool start;
+        Edge edge;
         const CellRange* range;
     };
     std::vector<Event> events;
     for (const auto& r : ranges) {
         if (r.column >= r.colspan || r.row >= r.rowspan) return;
-        events.push_back({r.row, true, &r});
-        events.push_back({r.rowspan, false, &r});
+        events.push_back({r.row, Edge::Start, &r});
+        events.push_back({r.rowspan, Edge::End, &r});
     }
     std::sort(events.begin(), events.end(), [](const Event& a, const Event& b) {
-        return std::tie(a.row, a.start) < std::tie(b.row, b.start);
+        return std::tie(a.row, a.edge) < std::tie(b.row, b.edge);
     });
     std::map<size_t, size_t> active;
     for (const auto& event : events) {
         const auto& r = *event.range;
-        if (!event.start) {
+        if (event.edge == Edge::End) {
             active.erase(r.column);
             continue;
         }
@@ -184,6 +204,10 @@ std::string cell_text(std::vector<Word> words) {
 // Repair only a locally thin divider with dangling ends in the rows above and
 // below, surrounded by substantially thicker rules. Text/emptiness is not used.
 void remove_crossing_scratches(cv::Mat& mask, double scale) {
+    constexpr int max_edge_offset_px = 2;
+    constexpr int max_hole_overlap_px = 2;
+    constexpr int min_outer_width_ratio = 2;
+    constexpr int min_border_excess_px = 2;
     std::vector<std::vector<cv::Point>> contours;
     std::vector<cv::Vec4i> hierarchy;
     cv::findContours(mask, contours, hierarchy, cv::RETR_TREE, cv::CHAIN_APPROX_SIMPLE);
@@ -205,16 +229,18 @@ void remove_crossing_scratches(cv::Mat& mask, double scale) {
         int depth = 0;
         for (int p = hierarchy[i][3]; p >= 0; p = hierarchy[p][3]) ++depth;
         const auto b = cv::boundingRect(contours[i]);
-        if (depth % 2 == 1 && b.width * scale >= 3 && b.height * scale >= 3 &&
-            std::abs(cv::contourArea(contours[i])) >= 0.85 * b.area())
+        if (depth % 2 == 1 && b.width * scale >= min_cell_points &&
+            b.height * scale >= min_cell_points &&
+            std::abs(cv::contourArea(contours[i])) >= min_cell_fill_ratio * b.area())
             holes.push_back(b);
     }
     for (const auto& a : holes)
         for (const auto& b : holes) {
             const int left = a.x + a.width - 1, right = b.x;
-            if (left - tolerance < 0 || right + tolerance >= mask.cols || right < left - 2 ||
-                right - left > tolerance || std::abs(a.y - b.y) > 2 ||
-                std::abs(a.br().y - b.br().y) > 2)
+            if (left - tolerance < 0 || right + tolerance >= mask.cols ||
+                right < left - max_hole_overlap_px || right - left > tolerance ||
+                std::abs(a.y - b.y) > max_edge_offset_px ||
+                std::abs(a.br().y - b.br().y) > max_edge_offset_px)
                 continue;
             const int top = std::max(a.y, b.y), bottom = std::min(a.br().y, b.br().y) - 1;
             if (bottom - top < 4 * tolerance) continue;
@@ -229,7 +255,8 @@ void remove_crossing_scratches(cv::Mat& mask, double scale) {
                 divider = std::max(divider, width);
                 if (!width || width > tolerance / 2) thin = false;
                 // Opposite outer borders must be real, thicker rules too.
-                if (run(a.x, y, -1, 0) < 2 * width || run(b.br().x - 1, y, 1, 0) < 2 * width)
+                if (run(a.x, y, -1, 0) < min_outer_width_ratio * width ||
+                    run(b.br().x - 1, y, 1, 0) < min_outer_width_ratio * width)
                     thin = false;
             }
             if (!thin) continue;
@@ -252,8 +279,8 @@ void remove_crossing_scratches(cv::Mat& mask, double scale) {
             };
             if (!dangling(top, -1) || !dangling(bottom, 1)) continue;
             const int sample_x = (b.x + b.br().x) / 2;
-            if (run(sample_x, b.y, 0, -1) < divider + 2 ||
-                run(sample_x, b.br().y - 1, 0, 1) < divider + 2)
+            if (run(sample_x, b.y, 0, -1) < divider + min_border_excess_px ||
+                run(sample_x, b.br().y - 1, 0, 1) < divider + min_border_excess_px)
                 continue;
             // Erase only the interior separator, leaving both horizontal rules and
             // the dangling ends intact. Subsequent slit smoothing handles the ends.
@@ -267,7 +294,9 @@ void remove_crossing_scratches(cv::Mat& mask, double scale) {
 // Never fall back to whitespace-derived rows when rules are missing/broken.
 std::vector<Table> extract_tables(const std::vector<Word>& words, const cv::Mat& image, double dpi,
                                   ExtractionStats* stats) {
-    const auto detected = line_detection::detect(image, {0.02, true});
+    constexpr double min_rule_fraction = 0.02;
+    const auto detected =
+        line_detection::detect(image, line_detection::Options::at_least(min_rule_fraction));
     cv::Mat mask = line_detection::rasterize(detected, image.size());
     auto groups = reconstruct_grid(image, detected, mask, dpi);
     assign_words(groups, words, stats);
@@ -276,21 +305,21 @@ std::vector<Table> extract_tables(const std::vector<Word>& words, const cv::Mat&
 
 Grid reconstruct_grid(const cv::Mat& image, const line_detection::Result& detected, cv::Mat& mask,
                       double dpi) {
-    restore_rule_junctions(mask, image, detected, 72.0 / dpi);
-    remove_crossing_scratches(mask, 72.0 / dpi);
+    const double scale = pdf::points_per_pixel(dpi);
+    restore_rule_junctions(mask, image, detected, scale);
+    remove_crossing_scratches(mask, scale);
     std::vector<std::vector<cv::Point>> contours;
     std::vector<cv::Vec4i> hierarchy;
     cv::findContours(mask, contours, hierarchy, cv::RETR_TREE, cv::CHAIN_APPROX_SIMPLE);
     std::vector<std::vector<GridCell>> groups(contours.size());
-    const double scale = 72.0 / dpi;
     for (size_t i = 0; i < contours.size(); ++i) {
         int depth = 0;
         for (int p = hierarchy[i][3]; p >= 0; p = hierarchy[p][3]) ++depth;
         if (depth % 2 == 0) continue;
         const auto bounds = cv::boundingRect(contours[i]);
         // Reject rule-thickness artifacts and nonrectangular/open cell regions.
-        if (bounds.width * scale < 3 || bounds.height * scale < 3 ||
-            std::abs(cv::contourArea(contours[i])) < 0.85 * bounds.area())
+        if (bounds.width * scale < min_cell_points || bounds.height * scale < min_cell_points ||
+            std::abs(cv::contourArea(contours[i])) < min_cell_fill_ratio * bounds.area())
             continue;
         // A thin dark spur attached to a border can cut a deep, narrow slit
         // into an otherwise rectangular hole (e.g. scanned rule/print marks).
@@ -317,7 +346,8 @@ Grid reconstruct_grid(const cv::Mat& image, const line_detection::Result& detect
             for (auto& point : outline) point -= offset;
         }
         std::vector<cv::Point> corners;
-        const double epsilon = 0.015 * cv::arcLength(outline, true);
+        constexpr double perimeter_tolerance_ratio = 0.015;
+        const double epsilon = perimeter_tolerance_ratio * cv::arcLength(outline, true);
         cv::approxPolyDP(outline, corners, epsilon, true);
         if (corners.size() != 4 || !cv::isContourConvex(corners)) continue;
         const auto aligned = [&]() {
@@ -341,7 +371,8 @@ Grid reconstruct_grid(const cv::Mat& image, const line_detection::Result& detect
         // of a thick rule must map to the same grid coordinate.
         const auto border_center = [&](int x, int y, int dx, int dy) {
             int steps = 0;
-            const int limit = static_cast<int>(6 / scale);
+            constexpr int max_border_depth_points = 6;
+            const int limit = static_cast<int>(max_border_depth_points / scale);
             while (steps < limit && x + dx >= 0 && y + dy >= 0 && x + dx < mask.cols &&
                    y + dy < mask.rows && mask.at<uchar>(y + dy, x + dx)) {
                 x += dx;
@@ -424,7 +455,7 @@ std::vector<Table> export_grid(Grid groups) {
             for (auto* cell : cells) row.push_back(cell_text(std::move(cell->words)));
             table.push_back(std::move(row));
         }
-        ordered.push_back({{xs.front(), ys.front()}, std::move(table)});
+        ordered.emplace_back(cv::Point2d(xs.front(), ys.front()), std::move(table));
     }
     std::sort(ordered.begin(), ordered.end(), [](const auto& a, const auto& b) {
         return a.first.y == b.first.y ? a.first.x < b.first.x : a.first.y < b.first.y;
@@ -435,15 +466,9 @@ std::vector<Table> export_grid(Grid groups) {
 }
 
 std::vector<Table> extract_page(poppler::page& page, ExtractionStats* stats, bool* has_text) {
-    poppler::page_renderer renderer;
-    renderer.set_image_format(poppler::image::format_bgr24);
-    renderer.set_render_hint(poppler::page_renderer::antialiasing, true);
-    renderer.set_render_hint(poppler::page_renderer::text_antialiasing, true);
-    auto rendered = pdf::render(renderer, page, render_dpi);
-    if (!rendered.is_valid() || rendered.format() != poppler::image::format_bgr24)
-        throw std::runtime_error("Cannot render PDF page.");
-    cv::Mat image(rendered.height(), rendered.width(), CV_8UC3, rendered.data(),
-                  rendered.bytes_per_row());
+    const pdf::Renderer renderer;
+    auto rendered = renderer.render(page, render_dpi, "Cannot render PDF page.");
+    const auto image = pdf::pixel_view(rendered);
     const auto words = page_words(page);
     if (has_text) *has_text = !words.empty();
     return extract_tables(words, image, render_dpi, stats);
@@ -497,61 +522,44 @@ void write_table(std::ostream& out, int page, const Table& table) {
 }
 
 void process_pdf(const fs::path& input) {
-    if (input.is_absolute() || !fs::is_regular_file(input)) {
-        throw std::runtime_error("Pass a relative path to an existing PDF file.");
-    }
-    std::unique_ptr<poppler::document> document(poppler::document::load_from_file(input.string()));
-    if (!document || document->is_locked() || document->pages() == 0) {
-        throw std::runtime_error("Cannot open PDF: invalid, empty, or password protected.");
-    }
+    io::require_relative_pdf(input);
+    const auto document = pdf::open_document(input);
     fs::path name = input.filename();
     name.replace_extension(".json");
     const fs::path output = fs::path("output/json_docs") / name;
-    fs::create_directories(output.parent_path());
-    if (fs::exists(output)) {
-        throw std::runtime_error("Output already exists; move or remove it first: " +
-                                 output.string());
-    }
-    io::Temporary temporary_owner(output.string() + ".tmp.XXXXXX", false,
-                                  "Cannot create temporary JSON file.");
+    io::prepare_output(output);
+    const auto temporary_owner =
+        io::Temporary::file(output.string() + ".tmp.XXXXXX", "Cannot create temporary JSON file.");
     const fs::path& temporary = temporary_owner.path();
-    try {
-        std::ofstream out;
-        out.exceptions(std::ios::failbit | std::ios::badbit);
-        out.open(temporary, std::ios::binary);
-        out << "[\n";
-        bool first = true;
-        for (int index = 0; index < document->pages(); ++index) {
-            std::unique_ptr<poppler::page> page(document->create_page(index));
-            if (!page) throw std::runtime_error("Cannot load page " + std::to_string(index + 1));
-            ExtractionStats stats;
-            bool has_text;
-            const auto tables = extract_page(*page, &stats, &has_text);
-            if (!has_text)
-                std::cerr << "Warning: page has no usable text; ruled cells will be empty.\n";
-            if (stats.omitted_words)
-                std::cerr << "Warning: " << stats.omitted_words
-                          << " text box(es) outside detected closed cells were omitted.\n";
-            std::cout << "Page " << index + 1 << '/' << document->pages() << ": " << tables.size()
-                      << " table(s)\n";
-            if (tables.empty())
-                std::cerr << "Warning: page " << index + 1
-                          << " has no detected closed ruled cells; no whitespace fallback.\n";
-            for (const auto& table : tables) {
-                if (!first) out << ",\n";
-                write_table(out, index + 1, table);
-                first = false;
-            }
+    std::ofstream out;
+    out.exceptions(std::ios::failbit | std::ios::badbit);
+    out.open(temporary, std::ios::binary);
+    out << "[\n";
+    bool first = true;
+    for (int index = 0; index < document->pages(); ++index) {
+        const auto page = pdf::load_page(*document, index);
+        ExtractionStats stats;
+        bool has_text;
+        const auto tables = extract_page(*page, &stats, &has_text);
+        if (!has_text)
+            std::cerr << "Warning: page has no usable text; ruled cells will be empty.\n";
+        if (stats.omitted_words)
+            std::cerr << "Warning: " << stats.omitted_words
+                      << " text box(es) outside detected closed cells were omitted.\n";
+        std::cout << "Page " << index + 1 << '/' << document->pages() << ": " << tables.size()
+                  << " table(s)\n";
+        if (tables.empty())
+            std::cerr << "Warning: page " << index + 1
+                      << " has no detected closed ruled cells; no whitespace fallback.\n";
+        for (const auto& table : tables) {
+            if (!first) out << ",\n";
+            write_table(out, index + 1, table);
+            first = false;
         }
-        out << "\n]\n";
-        out.close();
-        io::publish(temporary, output);
-        fs::remove(temporary);
-    } catch (...) {
-        std::error_code ignored;
-        fs::remove(temporary, ignored);
-        throw;
     }
+    out << "\n]\n";
+    out.close();
+    io::publish(temporary, output);
     std::cout << "Saved: " << output.string() << '\n';
 }
 

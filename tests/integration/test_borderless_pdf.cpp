@@ -1,6 +1,9 @@
 #include "support/borderless_pdf.h"
 #include "support/working_directory.h"
 #include <gtest/gtest.h>
+#include <poppler/cpp/poppler-document.h>
+#include <poppler/cpp/poppler-page-renderer.h>
+#include <memory>
 
 namespace {
 using namespace parsing::tables_to_json;

@@ -2,6 +2,8 @@
 #include "io/cli_protocol.h"
 #include "pipeline/pdf_extract_tables.h"
 #include <opencv2/core.hpp>
+#include <iostream>
+#include <stdexcept>
 #include <string_view>
 
 using namespace parsing::process_pdf;

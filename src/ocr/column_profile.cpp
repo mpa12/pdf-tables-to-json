@@ -1,10 +1,12 @@
 #include "ocr/column_profile.h"
 #include <regex>
+#include <string>
 
 namespace parsing::text_layer_pdf {
 namespace {
 using View = std::string_view;
 using Kind = Content;
+constexpr int max_key_bytes = 128;
 constexpr View digits = "0123456789";
 
 // Normalize spaces only in the short classification key, never in the reading.
@@ -28,14 +30,14 @@ std::string key(View text) {
     return result;
 }
 
-bool compatible(Kind expected, Kind actual) {
+bool compatible(Kind expected, Kind actual) noexcept {
     return expected == actual || (expected == Kind::Decimal && actual == Kind::Integer);
 }
 
 // Only consider a single ambiguous glyph. Preserve every digit, separator,
 // sign and other literal byte, including those in identifiers and units.
 bool plausible(View text, Kind expected, View alternative = {}) {
-    if (text.size() > 128 || text.find_first_of(digits) == View::npos) return false;
+    if (text.size() > max_key_bytes || text.find_first_of(digits) == View::npos) return false;
     for (size_t i = 0; i < text.size(); ++i) {
         for (View glyph : {"О", "о", "З", "В", "O", "I", "S", "l", "B", "|"}) {
             if (text.substr(i, glyph.size()) != glyph) continue;
@@ -58,7 +60,8 @@ bool plausible(View text, Kind expected, View alternative = {}) {
 } // namespace
 
 Content classify(View text) {
-    if (text.size() > 128 || text.find_first_of("\r\n") != View::npos) return Kind::Unknown;
+    if (text.size() > max_key_bytes || text.find_first_of("\r\n") != View::npos)
+        return Kind::Unknown;
     const auto value = key(text);
     if (value.empty() || value == "-" || value == "–" || value == "—" || value == "−")
         return Kind::Unknown;
@@ -96,7 +99,8 @@ void ColumnProfile::observe(View text, size_t row) {
 }
 
 Content ColumnProfile::type() const {
-    if (samples < 2) return Kind::Unknown;
+    constexpr int min_samples = 2;
+    if (samples < min_samples) return Kind::Unknown;
     if (counts.size() == 1) return counts.begin()->first;
     if (counts.size() == 2 && counts.count(Kind::Integer) && counts.count(Kind::Decimal))
         return Kind::Decimal;
@@ -112,7 +116,8 @@ bool suspect(const Candidate& first, Content type) {
 
 size_t select_contextual(const std::vector<Candidate>& candidates, Content type) {
     const auto best = select_candidate(candidates);
-    if (!best || candidates.size() != 3 || candidates[1].text != candidates[2].text ||
+    // Both independent retries must agree before the column can influence selection.
+    if (!best || candidates.size() != max_attempts || candidates[1].text != candidates[2].text ||
         candidates[1].doubtful || candidates[2].doubtful || candidates[1].score < profile_score ||
         candidates[2].score < profile_score)
         return 0;

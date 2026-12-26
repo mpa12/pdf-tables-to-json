@@ -6,8 +6,10 @@
 
 ## Usage and API
 
+With the [Compose service](10_contributing.md#development-environment) running and a searchable `documents/input.pdf`:
+
 ```sh
-./build/bin/pdf_extract_tables_from_text_layer input.pdf
+docker compose exec -T pdf-tools pdf_extract_tables_from_text_layer documents/input.pdf
 ```
 
 Use a relative input path. The command prints progress to stdout and saves the array in `output/json_docs/input.json`. It creates missing directories but never overwrites a file. [Protocol mode](3_cli_json_protocol.md) returns the array as `data` and includes the path to the JSON file.
@@ -15,7 +17,6 @@ Use a relative input path. The command prints progress to stdout and saves the a
 Header: [`src/tables/pdf_extract_tables_from_text_layer.h`](../src/tables/pdf_extract_tables_from_text_layer.h).
 
 - `parsing::tables_to_json::process_pdf(input)` writes a JSON file.
-- `extract_page(poppler::page&)` renders the page and obtains text boxes from Poppler.
 - `extract_tables(words, image, dpi = 300, stats = nullptr)` returns `vector<Table>` without PDF I/O or diagnostic output. Optional `ExtractionStats` receives the number of omitted words. Word boxes must be in PDF points in the image's top-left coordinate system, at the same DPI used for geometry conversion.
 - `extract_page(page, stats = nullptr, has_text = nullptr)` optionally reports extraction statistics and whether usable text was found. The standalone processing wrapper emits warnings; extraction callers choose their own diagnostic policy.
 - `Table` is `vector<vector<string>>`; `Word` stores `left`, `top`, `right`, `bottom`, and UTF-8 `text`.
@@ -38,11 +39,23 @@ Within each cell, spaces separate words and newlines separate lines. A thin minu
 
 A merged cell appears once, in its first row. The output has no placeholders, coordinates, `rowspan` or `colspan`. Rows can have different lengths, so the same index may refer to different columns.
 
-**Which page does `page` refer to?** `pdf_extract_tables_from_text_layer` counts pages in the PDF you give it. Debug mode removes unselected pages before export. Fast mode uses the same numbering. For example, if the detector keeps only pages 3 and 7, they become pages 1 and 2. The JSON does not include their original numbers.
+**Which page does `page` refer to?** `pdf_extract_tables_from_text_layer` counts pages in the PDF you give it. Debug mode removes unselected pages before export. Fast mode counts its own retained pages, including any that export no tables. It can select different pages from debug mode. For example, if the detector keeps only pages 3 and 7, they become pages 1 and 2. The JSON does not include their original numbers.
+
+## Fast grid selection
+
+The [fast selector](../src/pipeline/grid_selection.cpp) works on a single grayscale render. It tries a fixed cutoff of 180 first. Evidence of [faint rules or uneven paper](4_pdf_enhance_contrast.md#fast-pipeline) can trigger a second candidate using the local mean minus 14. This is a geometry decision, separate from local text preparation and OCR retries.
+
+1. Denoise and align each candidate independently. Detect rules and check the rasterized mask for a qualifying rectangle. If it passes, keep the candidate even if reconstruction later finds no cells.
+2. If the check fails, try repair only with at most 512 segments, at least five axis-aligned segments and at least two on each axis. The repaired mask must pass the rectangle check and have a group of at least two cells sharing an enclosing contour.
+3. Compare the **largest group**, not total cells. An adaptive group of zero or one never wins. A larger adaptive group of at least two wins. In a multi-cell tie, adaptive wins only if it alone has a [strong component](7_pdf_filter_table_pages.md#structural-evidence-in-the-fast-pipeline). Otherwise keep the fixed result, which may be rejection.
+
+A retained candidate supplies the image, optional transform, repaired mask and indexed grid. Fast mode reads native words only if it found cells, maps them into this frame and calls `assign_words`. It [checks ink and runs cell OCR](8_pdf_add_text_layer.md#fast-cell-preparation) as needed. [Column profiles](8_pdf_add_text_layer.md#logical-column-profiles) can request retries, never substitute values. The worker assigns the OCR words to the same grid and calls `export_grid` directly. It does not call `extract_page` or repeat detection.
 
 ## Reconstruction algorithm
 
-1. Render at 300 DPI and collect usable Poppler text boxes, or receive image/words directly from the fast OCR path.
+Standalone `extract_page` renders at 300 DPI, collects Poppler words and calls `extract_tables`. It does not run the fast selector, deskew, check native ink, clean borders for OCR or retry readings. It processes each input page, including frames that a page filter might reject. The fast path shares the reconstruction and export steps below, not the standalone PDF reader.
+
+1. For a PDF, `page_words` drops blank text and nonfinite or nonpositive boxes. For an image, supply words already in its coordinate frame.
 2. Detect rule geometry with the shared 2% minimum-projection policy and rasterize it into a mask.
 3. Repair narrowly constrained geometry defects before finding cells:
    - [Repair short gaps and junctions](#local-rule-repair) in the geometry mask. Do not close the whole mask or modify the source image.
@@ -50,7 +63,7 @@ A merged cell appears once, in its first row. The output has no placeholders, co
 4. Identify closed interior regions, requiring minimum dimensions and at least 85% occupancy of their bounding rectangle. Smooth narrow border notches in the already-enclosed region silhouette, within the 2-point geometry tolerance. Wide cutouts and nonrectangular spans remain invalid.
 5. Require a convex, approximately axis-aligned four-corner outline. If coarse contour simplification displaces a corner, retry with finer precision rather than relaxing alignment.
 6. Group cells sharing an enclosing contour. Convert boundary centers to PDF points and [index each group separately](#logical-cell-ranges).
-7. Assign each word once to the cell with greatest positive intersection area. Words outside all cells are omitted with a warning.
+7. Assign each word once to the cell with greatest positive intersection area. An equal overlap keeps the first match. Words outside all cells are omitted. Only the standalone wrapper prints the warning.
 8. Group cells by their top boundary, sort each row left-to-right, and format each cell's words into lines.
 
 ### Logical cell ranges
@@ -63,7 +76,7 @@ Sorted sides can follow gradual drift in steps of at most 2 PDF points. A cluste
 
 A row sweep checks for overlapping column intervals without allocating a dense matrix. Cells ending at a row boundary leave before new cells enter. Gaps are allowed. Nonfinite coordinates, nonpositive dimensions or overlapping logical ranges leave the whole group's `range` unset. Other groups are independent. Word assignment and JSON export still use the original geometry and ordering, even for an inconsistent group.
 
-`bounds` stores the physical border centers in PDF points. `interior` is the original contour rectangle in page pixels. In the fast pipeline, `ocr_bounds` records the source pixels used by the selected OCR attempt, before any retry padding or scaling. It stays empty when OCR is skipped, including cells read from native text. None of these fields are serialized.
+`bounds` stores the physical border centers in PDF points. `interior` is the original contour rectangle in page pixels. In the fast pipeline, `ocr_bounds` records the source pixels used by the selected OCR attempt, before any retry padding or scaling. This is not a guarantee that the reading survived the pale confidence check. It stays empty when OCR is skipped, including cells read from native text. None of these fields are serialized.
 
 ### Local rule repair
 
@@ -73,7 +86,7 @@ A row sweep checks for overlapping column intervals without allocating a dense m
 - For a blank break between two fragments, require open tips, similar widths (at most a factor of two), matching centerlines within half the thinner stroke or one pixel, and perpendicular edges connected by an existing opposite side. The gap must fit within both 2 points and one eighth of the measured span. A missing crossing can be repaired in both directions.
 - A blank T ending needs a divider that already crosses two separated rules. A broken corner needs two tips near the same intersection and a surviving path around the other three sides. A full missing divider has no pair of tips to join.
 
-The tool finds cells before it reads text. It cannot infer a table from spaces or fill in missing columns from values. It can repair some gaps in the grid, but not every damaged border.
+Cell detection uses geometry, not word content. It cannot infer a table from spaces or fill in missing columns from values. It can repair some gaps in the grid, but not every damaged border.
 
 ## Borderless tables (test-only experiment)
 
@@ -86,7 +99,7 @@ The tool finds cells before it reads text. It cannot infer a table from spaces o
 
 ### Measurement and limits
 
-Run `ctest --test-dir /build -R '^borderless' -V` in the Docker build image. The [corpus test](../tests/e2e/test_borderless_corpus.cpp) generates 18 single-page PDFs with Cairo and uses Poppler, the text-only detector and the standard JSON writer. Only an exact match of the page and all cell strings counts as a true positive. A wrong table counts as an extra prediction and leaves the reference unmatched.
+Run `docker run --rm --network none pdf-tools:dev-build ctest --test-dir /build -R '^borderless' -V` with the [Docker build image](10_contributing.md#build-and-test). The [corpus test](../tests/e2e/test_borderless_corpus.cpp) generates 18 single-page PDFs with Cairo and uses Poppler, the text-only detector and the standard JSON writer. Only an exact match of the page and all cell strings counts as a true positive. A wrong table counts as an extra prediction and leaves the reference unmatched.
 
 On these fixtures: **7 TP, 0 FP, 2 FN** (precision 7/7, recall 7/9). Five positives reuse one layout with different rules or scales. The nine negatives cover prose, lists, parallel columns, contents with and without leaders, headings, captions, isolated numbers and a blank page. The [integration test](../tests/integration/test_borderless_pdf.cpp) separately checks the combined grid for all five rule variants and a complete ruled table.
 
@@ -111,7 +124,7 @@ Invalid/locked PDFs, invalid paths, output conflicts, and rendering/writing fail
 [`tests/unit/test_table_extraction.cpp`](../tests/unit/test_table_extraction.cpp) and [`tests/integration/test_pdf_extract_tables_from_text_layer.cpp`](../tests/integration/test_pdf_extract_tables_from_text_layer.cpp) exercise synthetic line masks and generated PDFs: multiline/empty cells, spans, closely spaced rows, adjacent tables, open borders, restricted geometry repairs, UTF-8/JSON serialization, page numbering, and output safety. These tests do not depend on bundled PDF content.
 
 ```sh
-ctest --test-dir build -R '^pdf_extract_tables_from_text_layer\.' --output-on-failure
+docker run --rm --network none pdf-tools:dev-build ctest --test-dir /build -R '^pdf_extract_tables_from_text_layer\.' --output-on-failure
 ```
 
 Additional optional real-document regression tests are described in the [build guide](1_build_and_usage.md); their fixture-specific assertions are not part of this API contract.

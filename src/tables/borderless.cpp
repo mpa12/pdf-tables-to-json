@@ -1,6 +1,8 @@
 #include "tables/borderless.h"
 #include "ocr/column_profile.h"
 #include <array>
+#include <algorithm>
+#include <cmath>
 #include <limits>
 
 namespace parsing::tables_to_json::experimental {

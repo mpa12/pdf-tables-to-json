@@ -1,5 +1,6 @@
 #include "tables/pdf_extract_tables_from_text_layer.h"
 #include <gtest/gtest.h>
+#include <opencv2/imgproc.hpp>
 
 namespace {
 using namespace parsing::tables_to_json;
@@ -61,6 +62,18 @@ TEST(RuleRepair, ScalesBlankGapsWithDpiAndRejectsMismatchedWidths) {
     EXPECT_NE(extract_tables({}, image, 150), full);
     image(cv::Rect(40, 28, 60, 5)).setTo(cv::Scalar::all(0));
     EXPECT_NE(extract_tables({}, image, 300), full);
+}
+
+TEST(RuleRepair, IncludesTheLastWholePixelWithinTwoPointsOnEitherAxis) {
+    const std::vector<Table> full = {{{"", ""}, {"", ""}}};
+    for (int gap : {8, 9}) {
+        SCOPED_TRACE(gap);
+        auto image = ruled();
+        image(cv::Rect(100, 30, gap, 1)).setTo(white);
+        EXPECT_EQ(extract_tables({}, image, 300) == full, gap == 8);
+        cv::transpose(image, image);
+        EXPECT_EQ(extract_tables({}, image, 300) == full, gap == 8);
+    }
 }
 
 TEST(RuleRepair, PreservesSpansAndSeparateTables) {

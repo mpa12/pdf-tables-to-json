@@ -1,4 +1,7 @@
 #include "tables/pdf_extract_tables_from_text_layer.h"
+#include <opencv2/imgproc.hpp>
+#include <algorithm>
+#include <cmath>
 
 namespace parsing::tables_to_json {
 namespace {
@@ -8,9 +11,12 @@ namespace {
 // apart from sub-point gaps. Do not close the mask or infer rules from text.
 void restore_ink_tails(cv::Mat& mask, const cv::Mat& gray, const line_detection::Result& detected,
                        double scale) {
-    const int gap_limit = static_cast<int>(std::floor(0.5 / scale));
+    constexpr double max_gap_points = 0.5;
+    constexpr int max_tail_points = 6;
+    constexpr int paper_threshold = 200;
+    const int gap_limit = static_cast<int>(std::floor(max_gap_points / scale));
     const int missing_limit = static_cast<int>(std::floor(grid_tolerance / scale));
-    const int reach = static_cast<int>(std::floor(6 / scale));
+    const int reach = static_cast<int>(std::floor(max_tail_points / scale));
     if (gap_limit < 1) return;
     const cv::Rect frame(0, 0, mask.cols, mask.rows);
     const cv::Mat original = mask.clone();
@@ -26,7 +32,7 @@ void restore_ink_tails(cv::Mat& mask, const cv::Mat& gray, const line_detection:
             for (int distance = 1; distance <= reach; ++distance) {
                 const cv::Point p = start + direction * distance;
                 if (!frame.contains(p)) break;
-                if (gray.at<uchar>(p) >= 200) {
+                if (gray.at<uchar>(p) >= paper_threshold) {
                     ++gap;
                     ++missing;
                 } else
@@ -50,22 +56,27 @@ void restore_ink_tails(cv::Mat& mask, const cv::Mat& gray, const line_detection:
     }
 }
 
-// Work in the rule's local axes. All evidence comes from the original detection,
-// never from a bridge proposed earlier in the pass.
+// Endpoints and widths come from detection, not from proposed bridges.
+// The open-tip check still sees earlier repairs in the mutable mask.
 struct Rule {
     int first, last, axis, width;
-    bool covers(int p) const { return first <= p && p <= last; }
-    int distance(int p) const { return std::max({first - p, p - last, 0}); }
+    [[nodiscard]] bool covers(int p) const noexcept { return first <= p && p <= last; }
+    [[nodiscard]] int distance(int p) const noexcept { return std::max({first - p, p - last, 0}); }
 };
 
 using Rules = std::vector<Rule>;
 
-void repair_axis(cv::Mat& mask, const Rules& rules, const Rules& cross, bool horizontal,
+enum class Direction { Horizontal, Vertical };
+
+void repair_axis(cv::Mat& mask, const Rules& rules, const Rules& cross, Direction direction,
                  double scale) {
+    constexpr int min_cell_points = 3;
+    constexpr int max_width_ratio = 2;
+    constexpr int min_span_to_gap_ratio = 8;
     const int limit = cvFloor(grid_tolerance / scale);
-    const int min_cell = cvCeil(3 / scale);
-    const auto point = [horizontal](int x, int y) {
-        return horizontal ? cv::Point(x, y) : cv::Point(y, x);
+    const int min_cell = cvCeil(min_cell_points / scale);
+    const auto point = [direction](int x, int y) {
+        return direction == Direction::Horizontal ? cv::Point(x, y) : cv::Point(y, x);
     };
     const auto join = [&](cv::Point a, cv::Point b) { cv::line(mask, a, b, 255); };
     for (const auto& a : rules) {
@@ -107,7 +118,7 @@ void repair_axis(cv::Mat& mask, const Rules& rules, const Rules& cross, bool hor
                 for (const auto& b : rules) {
                     const int gap = b.first - end - 1;
                     if (gap < 1 || gap > limit || !open(b.first - 1, b.axis, b.width) ||
-                        std::max(a.width, b.width) > 2 * std::min(a.width, b.width) ||
+                        std::max(a.width, b.width) > max_width_ratio * std::min(a.width, b.width) ||
                         std::abs(a.axis - b.axis) > std::max(1, std::min(a.width, b.width) / 2))
                         continue;
                     const Rule* right = nullptr;
@@ -116,7 +127,7 @@ void repair_axis(cv::Mat& mask, const Rules& rules, const Rules& cross, bool hor
                         if (!right || c.axis < right->axis) right = &c;
                     }
                     if (!right || right->axis - b.first < min_cell ||
-                        gap * 8 > right->axis - anchor->axis || !backed(*right))
+                        gap * min_span_to_gap_ratio > right->axis - anchor->axis || !backed(*right))
                         continue;
                     join(start, point(b.first, b.axis));
                     break;
@@ -125,7 +136,7 @@ void repair_axis(cv::Mat& mask, const Rules& rules, const Rules& cross, bool hor
             for (const auto& c : cross) {
                 const int distance = sign * (c.axis - end);
                 if (distance <= 0 || distance > limit + 1 ||
-                    distance * 8 > std::abs(c.axis - anchor->axis))
+                    distance * min_span_to_gap_ratio > std::abs(c.axis - anchor->axis))
                     continue;
                 const int missing = c.distance(a.axis);
                 if (missing > limit) continue;
@@ -163,7 +174,7 @@ void restore_rule_junctions(cv::Mat& mask, const cv::Mat& image,
     if (image.type() != CV_8UC1) cv::cvtColor(image, gray, cv::COLOR_BGR2GRAY);
     restore_ink_tails(mask, gray, detected, scale);
     if (horizontal.size() < 2 || vertical.size() < 2) return;
-    repair_axis(mask, horizontal, vertical, true, scale);
-    repair_axis(mask, vertical, horizontal, false, scale);
+    repair_axis(mask, horizontal, vertical, Direction::Horizontal, scale);
+    repair_axis(mask, vertical, horizontal, Direction::Vertical, scale);
 }
 } // namespace parsing::tables_to_json

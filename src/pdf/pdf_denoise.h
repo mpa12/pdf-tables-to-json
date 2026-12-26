@@ -1,5 +1,6 @@
-#include "pdf/raster_writer.h"
 #pragma once
+#include "pdf/coordinates.h"
+#include "pdf/raster_writer.h"
 #include <opencv2/imgproc.hpp>
 #include <poppler/cpp/poppler-document.h>
 #include <poppler/cpp/poppler-image.h>
@@ -17,7 +18,7 @@
 
 namespace parsing::denoise_pdf {
 namespace fs = std::filesystem;
-constexpr double dpi = 300.0;
+constexpr double dpi = pdf::default_dpi;
 constexpr int default_max_area = 4;
 constexpr int default_threshold = 245;
 void validate_options(int max_area, int threshold);

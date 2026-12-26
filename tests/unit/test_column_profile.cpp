@@ -50,6 +50,41 @@ TEST(ColumnProfile, RequiresIndependentRowsAndRejectsMixedEvidence) {
         suspect({tesseract::PSM_SINGLE_LINE, Preparation::Cleaned, {}, "ООО"}, Content::Integer));
 }
 
+TEST(ColumnProfile, KeepsFirstReadingAtScoreCutoffAndAcceptsOnlyTwoQualifyingRetries) {
+    Candidate first{tesseract::PSM_SINGLE_LINE, Preparation::Cleaned, {}, "12B", 3, 1, 85};
+    EXPECT_FALSE(suspect(first, Content::Integer));
+    first.score = 75;
+    EXPECT_TRUE(suspect(first, Content::Integer));
+    auto retry = first;
+    retry.text = "128";
+    retry.score = 85;
+    EXPECT_EQ(select_contextual({first, retry}, Content::Integer), 0u);
+    EXPECT_EQ(select_contextual({first, retry, retry}, Content::Integer), 1u);
+    auto weak = retry;
+    weak.score = 84.99;
+    EXPECT_EQ(select_contextual({first, retry, weak}, Content::Integer), 0u);
+    // The four-point agreement bonus must beat, not tie, the eight-point margin.
+    first.score = 81;
+    EXPECT_EQ(select_contextual({first, retry, retry}, Content::Integer), 0u);
+}
+
+TEST(ColumnProfile, OnlyOneAmbiguousGlyphCanTriggerANumericRetry) {
+    Candidate reading{tesseract::PSM_SINGLE_LINE, Preparation::Cleaned, {}, "-001B", 5, 1, 84};
+    EXPECT_TRUE(suspect(reading, Content::Integer));
+    auto retry = reading;
+    retry.score = 96;
+    retry.text = "-0018";
+    EXPECT_EQ(select_contextual({reading, retry, retry}, Content::Integer), 1u);
+    for (const auto* wrong : {"+0018", "-1018", "-0108"}) {
+        retry.text = wrong;
+        EXPECT_EQ(select_contextual({reading, retry, retry}, Content::Integer), 0u) << wrong;
+    }
+    for (const auto* text : {"0012", "-0012", "B", "1BB", "", "-"}) {
+        reading.text = text;
+        EXPECT_FALSE(suspect(reading, Content::Integer)) << text;
+    }
+}
+
 TEST(ColumnProfile, RequiresTwoStrongImageReadingsAndPreservesLiterals) {
     const Candidate first{
         tesseract::PSM_SINGLE_LINE, Preparation::Cleaned, {}, "-1 2О0,00 ₽", 11, 0.98, 72};

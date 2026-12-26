@@ -2,6 +2,9 @@
 #include "support/working_directory.h"
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
+#include <poppler/cpp/poppler-document.h>
+#include <iostream>
+#include <memory>
 #include <sstream>
 
 namespace {

@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
-#include "ocr/pdf_add_text_layer.h"
+#include "ocr/border_cleanup.h"
+#include <opencv2/imgproc.hpp>
 using namespace parsing::text_layer_pdf;
 
 TEST(TextCleaning, ErasesBorderFringesWithoutChangingTextOrInputs) {

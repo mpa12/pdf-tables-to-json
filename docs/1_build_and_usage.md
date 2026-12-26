@@ -4,7 +4,7 @@
 
 ## Build and runtime requirements
 
-You need C++17 and CMake 3.16 or later. CMake uses pkg-config to find OpenCV, Poppler C++, Cairo, Tesseract and Leptonica. It also looks for nlohmann JSON and threads.
+For local development, start with the [Docker build and checks](10_contributing.md). The native commands below describe the underlying toolchain. You need C++17 and CMake 3.16 or later. CMake uses pkg-config to find OpenCV, Poppler C++, Cairo, Tesseract and Leptonica. It also looks for nlohmann JSON and threads.
 
 The tools target Linux. They use POSIX APIs to start child processes and `/proc/self/exe` to find executables in protocol and debug modes.
 
@@ -42,7 +42,7 @@ The installer provides executables, not a C++ SDK. It does not install headers o
 The project builds separate amd64 packages for **Debian 12** and **Ubuntu 24.04**. Use the [release installer](../README.md#install-the-cli) or install a locally built package:
 
 ```sh
-sudo apt install ./build/packages/pdf-tables-to-json_0.4.0_amd64.deb
+sudo apt install ./build/packages/pdf-tables-to-json_0.5.0_amd64.deb
 pdf_extract_tables documents/1.pdf
 ```
 
@@ -130,7 +130,7 @@ Legacy tools generally log progress to stdout and errors/warnings to stderr; onl
 Headers live under `src/`. The CLI names differ from the C++ module names. For example, `pdf_extract_tables` links `process_pdf_core` and calls `parsing::process_pdf::process_pdf`. See the `add_tool` calls in [CMakeLists.txt](../CMakeLists.txt) for the full mapping. Use these build-tree targets when embedding the checkout:
 
 ```cmake
-add_subdirectory(path/to/parsing parsing-build)
+add_subdirectory(path/to/pdf-tables-to-json pdf-tools-build)
 add_executable(table_app main.cpp)
 target_link_libraries(table_app PRIVATE process_pdf_core)
 ```
@@ -141,6 +141,7 @@ The containing CMake project should enable C++17. The subdirectory builds the pr
 #include "pipeline/pdf_extract_tables.h"
 #include <exception>
 #include <iostream>
+#include <stdexcept>
 
 int main() {
     try {
@@ -165,7 +166,7 @@ The headers expose internal helpers as well as entry points. The project does no
 
 ## Code style checks
 
-C++ uses clang-format **14**, configured in `.clang-format`. This checks formatting, not semantic bugs or type safety. Install clang-format 14 using your system package manager.
+C++ uses clang-format **14**, configured in `.clang-format`. This checks formatting, not semantic bugs or type safety. For local work, use the [Docker formatting check](10_contributing.md#formatting) before building. The following commands run inside the analysis environment.
 
 Run checks from the repository root:
 

@@ -1,5 +1,7 @@
 #include "io/cli_protocol.h"
 #include "tables/pdf_extract_tables_from_text_layer.h"
+#include <exception>
+#include <iostream>
 
 using namespace parsing::tables_to_json;
 

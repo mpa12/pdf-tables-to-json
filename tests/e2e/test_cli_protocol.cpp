@@ -30,7 +30,8 @@ class CliProtocol : public testing::Test {
                     {"options", Json::object()}};
     }
 
-    void run_cli(const std::string& op, const std::vector<std::string>& args) {
+    void run_cli(const std::string& op, const std::vector<std::string>& args,
+                 bool fail_stdout = false) {
         const auto out = root / "stdout", err = root / "stderr";
         std::vector<char*> argv{const_cast<char*>(op.c_str())};
         for (const auto& arg : args) argv.push_back(const_cast<char*>(arg.c_str()));
@@ -39,7 +40,8 @@ class CliProtocol : public testing::Test {
         const pid_t pid = fork();
         ASSERT_NE(pid, -1) << "fork failed";
         if (pid == 0) {
-            int fd = open(out.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+            int fd = fail_stdout ? open("/dev/full", O_WRONLY)
+                                 : open(out.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
             if (fd < 0 || dup2(fd, STDOUT_FILENO) < 0) _exit(126);
             close(fd);
             fd = open(err.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
@@ -57,9 +59,13 @@ class CliProtocol : public testing::Test {
         ASSERT_EQ(waited, pid) << "worker did not exit";
         ASSERT_TRUE(WIFEXITED(status));
         exit_code = WEXITSTATUS(status);
-        std::ifstream output(out), diagnostics(err);
-        ASSERT_TRUE(output && diagnostics);
-        stdout_text.assign(std::istreambuf_iterator<char>(output), {});
+        std::ifstream diagnostics(err);
+        ASSERT_TRUE(diagnostics);
+        if (!fail_stdout) {
+            std::ifstream output(out);
+            ASSERT_TRUE(output);
+            stdout_text.assign(std::istreambuf_iterator<char>(output), {});
+        }
         stderr_text.assign(std::istreambuf_iterator<char>(diagnostics), {});
     }
 
@@ -110,8 +116,9 @@ TEST_P(CliProtocolOperation, BlankInputAndRequestValidation) {
     if (op == "pdf_add_text_layer") req["options"]["languages"] = "eng";
     Json response;
     ASSERT_NO_FATAL_FAILURE(invoke(op, req, "", response));
-    if (op == "pdf_extract_tables" || op == "pdf_extract_tables_from_text_layer")
+    if (op == "pdf_extract_tables" || op == "pdf_extract_tables_from_text_layer") {
         EXPECT_EQ(response["data"], Json::array());
+    }
     if (op == "pdf_filter_table_pages") {
         EXPECT_EQ(response["hasTables"], false);
         EXPECT_TRUE(response["artifacts"].empty());
@@ -172,6 +179,37 @@ TEST_F(CliProtocol, FastDirectErrorsNeverLookLikeEmptyResults) {
     }
 }
 
+TEST_F(CliProtocol, LateRenderFailureEmitsNoPartialArrayAndOneMachineError) {
+    const auto input = root / "failure.pdf";
+    ASSERT_NO_THROW(test_support::create_late_render_failure(input));
+    for (int workers : {1, 2, 4}) {
+        SCOPED_TRACE(workers);
+        ASSERT_NO_FATAL_FAILURE(
+            run_cli("pdf_extract_tables", {input.string(), std::to_string(workers)}));
+        EXPECT_EQ(exit_code, 1);
+        EXPECT_TRUE(stdout_text.empty());
+        EXPECT_NE(stderr_text.find("raster dimensions"), std::string::npos);
+
+        auto req = request(input);
+        req["options"]["workers"] = workers;
+        const auto output = root / "unpublished.json";
+        req["output"] = output.string();
+        Json response;
+        ASSERT_NO_FATAL_FAILURE(invoke("pdf_extract_tables", req, "processing_error", response));
+        EXPECT_FALSE(response.contains("data"));
+        EXPECT_FALSE(response.contains("artifacts"));
+        EXPECT_FALSE(fs::exists(output));
+        const fs::path workspace = req.at("workspace").get<std::string>();
+        EXPECT_EQ(fs::file_size(workspace / "result.json"), 0u);
+    }
+}
+
+TEST_F(CliProtocol, DirectFastExtractionReportsFailedStdoutFlush) {
+    ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables", {pdf.string()}, true));
+    EXPECT_EQ(exit_code, 1);
+    EXPECT_NE(stderr_text.find("stdout"), std::string::npos);
+}
+
 TEST_F(CliProtocol, RejectsInvalidWorkers) {
     for (const auto& value : std::vector<Json>{0, 33, true, "2", 1.5}) {
         SCOPED_TRACE(value.dump());
@@ -206,6 +244,29 @@ TEST_F(CliProtocol, PublishesOutputWithoutOverwriting) {
     req["output"] = (root / "published.json").string();
     ASSERT_NO_FATAL_FAILURE(
         invoke("pdf_extract_tables_from_text_layer", req, "output_exists", response));
+}
+
+TEST_F(CliProtocol, RejectsDanglingOutputSymlink) {
+    const auto output = root / "dangling.json";
+    fs::create_symlink("missing", output);
+    auto req = request(pdf);
+    req["output"] = output.string();
+    Json response;
+    ASSERT_NO_FATAL_FAILURE(invoke("pdf_extract_tables", req, "output_exists", response));
+    EXPECT_EQ(fs::read_symlink(output), "missing");
+    EXPECT_FALSE(fs::exists(root / "missing"));
+}
+
+TEST_F(CliProtocol, ReportsFailedResponseFlushWithoutRemovingPublishedResult) {
+    auto req = request(pdf);
+    const auto published = root / "published.json";
+    req["output"] = published.string();
+    const auto file = root / "request.json";
+    std::ofstream(file) << req.dump();
+    ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables", {"--request-json", file.string()}, true));
+    EXPECT_EQ(exit_code, 1);
+    EXPECT_NE(stderr_text.find("stdout"), std::string::npos);
+    EXPECT_EQ(Json::parse(std::ifstream(published)), Json::array());
 }
 
 TEST_F(CliProtocol, ReportsProcessingError) {

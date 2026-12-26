@@ -34,4 +34,24 @@ inline void create_pdf_fixture(const std::filesystem::path& path, bool table) {
         throw std::runtime_error("Cannot write PDF fixture: " + path.string());
 }
 
+// At 300 dpi only the second page exceeds the signed pixel-count limit.
+// A serial worker has already processed an exportable table when rendering fails.
+inline void create_late_render_failure(const std::filesystem::path& path) {
+    const std::unique_ptr<cairo_surface_t, decltype(&cairo_surface_destroy)> surface(
+        cairo_pdf_surface_create(path.c_str(), 240, 240), cairo_surface_destroy);
+    const std::unique_ptr<cairo_t, decltype(&cairo_destroy)> context(cairo_create(surface.get()),
+                                                                     cairo_destroy);
+    for (int page = 0; page < 4; ++page) {
+        const int size = page == 1 ? 12000 : 240;
+        cairo_pdf_surface_set_size(surface.get(), size, size);
+        cairo_rectangle(context.get(), 20, 20, 200, 150);
+        cairo_stroke(context.get());
+        cairo_show_page(context.get());
+    }
+    cairo_surface_finish(surface.get());
+    if (cairo_status(context.get()) != CAIRO_STATUS_SUCCESS ||
+        cairo_surface_status(surface.get()) != CAIRO_STATUS_SUCCESS)
+        throw std::runtime_error("Cannot write PDF fixture: " + path.string());
+}
+
 } // namespace test_support

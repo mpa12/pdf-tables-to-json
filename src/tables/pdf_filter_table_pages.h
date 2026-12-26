@@ -1,5 +1,6 @@
-#include "pdf/raster_writer.h"
 #pragma once
+#include "pdf/coordinates.h"
+#include "pdf/raster_writer.h"
 #include "image/line_detection.h"
 #include <opencv2/imgproc.hpp>
 #include <poppler/cpp/poppler-document.h>
@@ -20,7 +21,7 @@
 
 namespace parsing::detect_tables_pdf {
 namespace fs = std::filesystem;
-constexpr double dpi = 300.0;
+constexpr double dpi = pdf::default_dpi;
 constexpr double minimum_fraction = 0.02;
 bool has_table_mask(const cv::Mat& mask);
 bool has_table(const cv::Mat& image);

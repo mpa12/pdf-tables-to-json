@@ -2,33 +2,43 @@
 
 [Start here](0_start_here.md) · [Architecture](2_architecture.md) · [Table export](9_pdf_extract_tables_from_text_layer.md)
 
-OCR reads each cell separately and also reads text outside cells. It can return words and their positions from an image in memory or add an invisible text layer to a PDF.
+Choose the OCR path by the output you need:
+
+| Entry point | Regions read | Result |
+|---|---|---|
+| `pdf_add_text_layer` | Outside text and each readable cell, one pass | Source PDF with an invisible text overlay |
+| `recognize_image` | Outside text and each readable cell, one pass | Words in memory |
+| Fast `pdf_extract_tables` via `recognize_cells` | Only cells without usable native words, with selective retries | Tables in memory, then JSON |
+
+[Standalone text-layer export](9_pdf_extract_tables_from_text_layer.md) only reads existing PDF words. It never starts Tesseract.
 
 ## CLI and file API
 
+With the [Compose service](10_contributing.md#development-environment) running, choose one command:
+
 ```sh
-./build/bin/pdf_add_text_layer input.pdf
-# Alternative language selection in a fresh workspace:
-./build/bin/pdf_add_text_layer input.pdf eng
+docker compose exec -T pdf-tools pdf_add_text_layer documents/input.pdf
+# Alternative: English only, in a fresh workspace.
+docker compose exec -T pdf-tools pdf_add_text_layer documents/input.pdf eng
 ```
 
-Use a relative input path. Both examples write to `output/text_layer_docs/input.pdf`. Choose one example or use separate working directories. The tool never overwrites an existing file.
+Use a relative input path. Both examples write to `output/text_layer_docs/input.pdf`. The tool never overwrites an existing file.
 
 Install the Tesseract models for the languages you select. The default is `rus+eng`. To read English alone, pass `eng`.
 
 In protocol mode, set `options.languages` to one or more identifiers separated by `+`. Each identifier must contain at least one character. Use only ASCII letters, digits, and underscores.
 
-Header: [`src/ocr/pdf_add_text_layer.h`](../src/ocr/pdf_add_text_layer.h).
-
-`parsing::text_layer_pdf::process_pdf(input, languages = "rus+eng")` performs file-oriented OCR. It requires `qpdf` on PATH to assemble the invisible layers. The fast `pdf_extract_tables` pipeline uses `recognize_cells` with `rus+eng` on the repaired export grid. It skips outside text and cells with usable PDF words. The steps below describe standalone OCR and `recognize_image`.
+[`text_layer_pdf_core`](../src/ocr/pdf_add_text_layer.h) provides `parsing::text_layer_pdf::process_pdf(input, languages = "rus+eng")`. It requires `qpdf` on `PATH`. The fast CLI links [cell recognition](../src/ocr/cell_recognition.h) directly and uses `rus+eng`. It has no language argument.
 
 ## Region discovery and cleanup
 
-1. Render at 300 DPI and detect rules with the shared 2% length policy.
-2. Apply the same [local rule repairs](9_pdf_extract_tables_from_text_layer.md#local-rule-repair) and scratch removal as export before finding closed, approximately axis-aligned rectangular interior regions. Missing internal rules can produce merged cells; text spacing does not invent separators.
+Standalone PDF assembly and `recognize_image` share [`prepare_page`](../src/ocr/border_cleanup.cpp). This is separate from the [fast grid selector](9_pdf_extract_tables_from_text_layer.md#fast-grid-selection).
+
+1. Render the PDF at 300 DPI or use the supplied image and DPI. Use BGR for rule detection and RGB for OCR. Detect rules with the shared 2% length policy.
+2. Apply the same [local rule repairs](9_pdf_extract_tables_from_text_layer.md#local-rule-repair) and scratch removal as export before finding closed, approximately axis-aligned rectangular interior regions. `find_cells` rejects overlapping rectangles and sorts the remaining holes by top, then left. Its checks differ from export, so the two cell lists need not match. Missing internal rules can produce merged cells; text spacing does not invent separators.
 3. Reuse the detected segments and cell contours. For outside OCR, select long rules by their projection (at least 10% of the page dimension) from the same detection pass. This subset can differ from a separate 10% detection pass because the detector also resolves overlapping segments.
-4. Clean a copy of the page using the border profiles described below. Keep the original page for the visible PDF.
-5. Cover cells in another copy and recognize the outside region using automatic page segmentation.
+4. `PreparedPage` owns the cleaned RGB image and a second copy with all cell interiors painted white. Neither depends on the lifetime of the borrowed render. The visible PDF keeps the original page.
+5. Read the second copy first with automatic page segmentation for outside text.
 6. Analyze each cleaned cell, skip empty regions and recognize the others once. Use the full image and a recognition rectangle so coordinates remain page-relative.
 
 ### Cell layout
@@ -43,40 +53,53 @@ For a confident layout the rectangle includes available white space, clipped to 
 
 ### Fast cell preparation
 
-On pages selected by the local mean method, the fast pipeline checks native word coverage against the cleaned binary image rather than counting gray paper as ink. For nonempty cells that need OCR, it uses the local mean minus 12. The odd window is based on half the shorter cell dimension, capped at about one fifth of an inch.
+[Page processing](../src/pipeline/page_processing.cpp) uses the selected export grid. It clips cell interiors to the page and erases borders on both aligned images **before** checking native words. Fixed geometry uses cleaned grayscale for the ink check. Adaptive geometry uses the cleaned binary page so gray paper does not count as ink.
 
-If a cell looks empty, the pipeline checks the original grayscale crop. It rejects dark debris and nearly uniform crops. On bright paper it retains the existing cutoff of 224 when that reveals ink. Otherwise it tries the cell window. The ink must have a minimum size and clear the edges. This recovery does not change the selected grid or the grayscale retry source.
+For a native reading to pass, each box must contain ink, lie at least 90% inside the cell and overlap previously covered boxes by no more than half its clipped area. Empty or oversized boxes and replacement characters fail. Together the boxes must cover at least 95% of the ink. A detached horizontal mark just left of the text can force OCR even below the 5% missing-ink limit: it could be a minus sign. These checks cannot detect a wrong digit inside a plausible box.
+
+Accepted words bypass OCR. Otherwise the worker clears that cell's words and prepares a writable region of the binary page:
+
+- If it looks blank, `recover_text` checks the aligned grayscale crop. It rejects dark debris and nearly uniform crops. On bright paper it tries a cutoff of 224 when that reveals ink; otherwise it tries a local mean threshold. The ink must have a minimum size, clear the edges and not look like a tall divider. Failed recovery skips the cell. Successful recovery marks it pale, not necessarily readable.
+- For a nonblank adaptive cell, `prepare_text` uses the local mean minus 12. The odd window is based on half the shorter dimension, capped at about one fifth of an inch. The cell is marked pale if its grayscale crop has no pixel below 180. A nonblank fixed cell keeps the cleaned first-pass image.
+
+These operations do not change the grayscale retry source or the grid. A region with no usable layout needs no OCR call. For pale regions, each candidate needs Tesseract mean text confidence of at least 80 to supply words.
 
 ### Selective cell retries
 
-Only `recognize_cells` retries cells. The fast pipeline supplies the cleaned binary page and the aligned grayscale source with the same border mask. Callers with only one cleaned image reuse it for both inputs. Accepted native PDF words bypass OCR. Standalone PDF assembly and `recognize_image` still use one pass per region.
+Only `recognize_cells` retries cells. The fast pipeline supplies the cleaned binary page and the aligned grayscale source with the same border mask. The single-image overloads reuse that image for retries. Passing an empty `gray` to the two-image API disables retries. Accepted native PDF words bypass OCR. Standalone PDF assembly and `recognize_image` still use one pass per region.
 
-The first pass uses the existing layout. A retry requires plausible interior ink: edge fragments, tiny isolated marks and tall vertical runs are poor evidence for horizontal OCR. Triggers include an empty reading, low mean or minimum word confidence, poor ink coverage, too few characters for the line width, suspicious punctuation and residual borders. Confidence is a ranking signal, not a probability.
+The first pass uses the detected layout. A retry requires plausible interior ink: edge fragments, tiny isolated marks and tall vertical runs are poor evidence for horizontal OCR. Triggers include an empty reading, low mean or minimum word confidence, poor ink coverage, too few characters for the line width, suspicious punctuation and residual borders. Confidence is a ranking signal, not a probability. Without a [column mismatch](#logical-column-profiles), the retry order is:
 
-1. Retry a grayscale crop with a different segmentation mode and white padding. Double the resolution for small components. Stop if the same nonempty text returns.
+1. Retry a grayscale crop with a different segmentation mode and white padding. Double the resolution for small components. Stop if the same nonempty text returns and clears the pale confidence check.
 2. Otherwise try local Otsu thresholding with wider padding and the original segmentation mode. There is no parameter sweep.
 
-Map each box back to cell pixels before comparing candidates. The score combines character-weighted and minimum word confidence with the fraction of ink covered by word boxes. Reject shorter readings, appreciable coverage loss and doubtful alternatives. A replacement must beat the first score by a margin and have either agreement between retries or a clear coverage gain over a nonempty reading. A retry cannot replace the original with a single character. These conservative checks can miss genuine corrections. For pale cells, keep the first reading for length and coverage checks even when its mean confidence is below 80. Such a reading cannot vote, confirm a retry or enter the output. A confident retry may confirm the same text. Only the winning words enter export; no character substitutions are applied.
+Each retry clones a crop from the same grayscale source. Undo its zoom and padding and restore the crop origin to compare boxes in cell pixels. [Candidate scoring](../src/ocr/cell_quality.cpp) uses character-weighted and minimum word confidence, ink coverage and penalties for suspicious or sparse readings.
 
-The in-memory path loads the cleaned page into Tesseract once, at the first usable cell. It builds the same 32-bit RGB pixels directly from grayscale samples. Each `SetRectangle` clears the previous recognition results without reloading the page. Only after all first readings are complete can retries replace the page with individual crops. The batch guard clears the engine's page state and restores the caller's segmentation mode on return or exception.
+A different reading must not be shorter or doubtful. It needs at least two characters, a score of at least 70 and at least 80% ink coverage, with at most three percentage points of coverage loss. The retries must agree, or the new reading must gain at least 15 percentage points of coverage over a nonempty first reading. Agreement adds four points. The resulting score must beat the first by **more than eight** points. A tie keeps the earlier choice. These rules can miss genuine corrections.
+
+A pale first reading below the confidence limit still supplies its literal text, length and coverage for comparison. It cannot vote or enter the output. An eligible, non-doubtful retry can confirm the same text without counting as a change. The worker clips the winning word boxes to the cell, drops empty intersections and converts the rest to page points for assignment. See [diagnostic counters](12_quality.md#measurement-report) for the distinction between changed readings and recognized pale cells.
+
+In memory, the worker loads the cleaned page into Tesseract once, at the first usable cell. The fast path builds 32-bit RGB pixels directly from grayscale samples. Each `SetRectangle` clears the previous recognition results without reloading the page. Only after all first readings are complete can retries replace the page with individual crops. The batch guard clears the engine's page state and restores the caller's segmentation mode on return or exception.
 
 ### Logical column profiles
 
-The fast pipeline groups cells by table and validated `CellRange::column`, not by position in a JSON row. Cells without a range or spanning multiple rows or columns do not participate. Accepted PDF text can vote but never enters OCR. Single-line, non-doubtful first readings with a score of at least 85 can also vote. The pipeline freezes these votes before retries. It ignores blank values, standalone dashes, first-row text headers, multiline strings and strings over 128 bytes.
+Each page has a separate [profile](../src/ocr/column_profile.cpp) per table and validated `CellRange::column`, not per position in a JSON row. `CellRegion` borrows the profile and optional crop output for the duration of the call; keep their storage stable. Cells without a range or spanning multiple rows or columns do not participate. Accepted PDF text can vote but never enters OCR. Single-line, non-doubtful first readings with a score of at least 85 can also vote. The pipeline collects all first readings before freezing the votes. Later rows can therefore inform an earlier row. Retries never vote. It ignores blank values, standalone dashes, first-row text headers, multiline strings and strings over 128 bytes.
 
 A column needs at least two votes. The internal classes are Integer, Decimal, Currency, Percentage, Date, Identifier, Measurement, Text, Mixed and Unknown. Integer and decimal votes can coexist in a decimal column. Other conflicts produce Mixed. These are syntax hints, not calendar validation or a schema. Leading-zero digit strings count as possible identifiers. Space normalization, including nonbreaking spaces, applies only to the classification key.
 
-Text, Mixed and Unknown do not trigger contextual retries. For a lower-scoring single line with visible ink, a mismatch can trigger a retry if one ambiguous glyph among digits could explain it. Both retries use single-line segmentation, one on gray and one on Otsu pixels, within the same two-retry budget. No character whitelist is set: it could suppress a currency sign or a legitimate code letter. The normal score and coverage checks still apply. Both readings must agree, score at least 85 and pass the doubt checks. Only the ambiguous glyph can differ from the original, and the alternative must fit the column. The pipeline exports actual OCR words, never the syntax probe. This deliberately misses some errors, including plausible but incorrect digits.
+Text, Mixed and Unknown do not trigger contextual retries. For a lower-scoring single line with visible ink, a mismatch can trigger a retry if one ambiguous glyph among digits could explain it. This policy uses single-line segmentation on gray and then Otsu pixels, within the same two-retry budget. Early confirmation of the original text leaves it unchanged. No character whitelist is set: it could suppress a currency sign or a legitimate code letter. The normal score and coverage checks still apply. Both readings must agree, score at least 85 and pass the doubt checks. Only the ambiguous glyph can differ from the original, and the alternative must fit the column. The pipeline exports actual OCR words, never the syntax probe. This deliberately misses some errors, including plausible but incorrect digits.
 
 ### Border profiles
 
-Both paths start with a provisional margin around selected rule pixels (two pixels at 300 DPI). This remains the fallback at contour gaps and junctions. At confirmed edges, the cleaner measures local stroke width across the rule. It retracts the margin for dark strokes with little support along the edge and extends it for sustained strips of ink. The search stops at a near-white gap, a second dark stroke after a light interval, or a limit derived from width and DPI. Light antialiasing close to the rule needs less support. There is no flood fill or character blacklist.
+`border_erase_mask` selects rule pixels near cell edges and builds a separate erasure mask with a provisional margin (two pixels at 300 DPI). It reads, but never edits, the source grayscale or the repaired geometry mask. This remains the fallback at contour gaps and junctions. At confirmed edges, the cleaner measures local stroke width across the rule. It retracts the margin for dark strokes with little support along the edge and extends it for sustained strips of ink. The search stops at a near-white gap, a second dark stroke after a light interval, or a limit derived from width and DPI. Light antialiasing close to the rule needs less support. There is no flood fill or character blacklist.
 
-The fast path uses the repaired grid and applies the same mask to the grayscale and denoised OCR copies. Standalone OCR also follows both sides of long segments outside the cells, including slanted rules and their endpoints. It excludes cell interiors from this extra pass. Neither path changes the geometry used for table reconstruction.
+The fast path applies the same mask to the aligned grayscale and binary pages. It releases the geometry and erasure masks before recognition. Standalone OCR also follows both sides of long segments outside the cells, including slanted rules and their endpoints. It excludes cell interiors from this extra pass. Neither path changes the geometry used for table reconstruction.
 
 A parallel stroke that touches a border for a long distance can be indistinguishable from a wider rule. Conversely, a detached stripe inside a cell is not enough evidence to erase it, even if OCR reads it as `|`.
 
 ### Local distance transform experiment
+
+This historical comparison is not a benchmark of the current build.
 
 The cleaner does **not** use a distance transform. We tested the [distance field idea](https://habr.com/ru/articles/215905/) on narrow strips around confirmed borders. For an ideal straight axis-aligned stroke, a peak distance `r` to the nearest background pixel gives a width of `2r - 1` for one central pixel or `2r` for two adjacent peaks. The latter center lies halfway between pixels. Near breaks, the nearest background may be along the rule rather than across it.
 
@@ -99,17 +122,17 @@ std::vector<parsing::tables_to_json::Word> recognize_image(
     const cv::Mat& bgr, tesseract::TessBaseAPI& ocr, int image_dpi = 300);
 ```
 
-This function is in `parsing::text_layer_pdf`. The caller initializes `ocr` before calling and must not share it concurrently. Input must be a nonempty two-dimensional `CV_8UC3` BGR image with positive DPI. The input is not modified and no files or subprocesses are created.
+This function is declared in [cell_recognition.h](../src/ocr/cell_recognition.h) in `parsing::text_layer_pdf`. The caller initializes `ocr` before calling and must not share it concurrently. Input must be a nonempty two-dimensional `CV_8UC3` BGR image with positive DPI. The input is not modified and no files or subprocesses are created.
 
 Each word includes UTF-8 text and a box measured in PDF points from the top left (`72 / image_dpi` points per pixel). Text outside cells comes first, then cell text. Use the boxes to find each word’s position, not the order of the words.
 
-The function clears recognition state and restores the original segmentation mode. You can reuse the engine. Pass the same image and DPI to `tables_to_json::extract_tables` along with the words.
+The page guard in [tesseract_utils.h](../src/ocr/tesseract_utils.h) clears recognition state and restores the original segmentation mode even if recognition throws. You can reuse the engine. Pass the same image and DPI to `tables_to_json::extract_tables` along with the words.
 
 ## PDF assembly
 
 The file-oriented path creates text-only region PDFs with Tesseract. `merge_regions` combines them pairwise through `qpdf`, carrying an unpaired layer forward when necessary. Balanced merging keeps form nesting logarithmic in region count, rather than building a deeply nested chain that readers may truncate.
 
-Per-page layers are assembled in page order and overlaid on the source PDF. Visible source content remains, including ruled lines; the cleanup image is not substituted. Blank pages are preserved. Temporary assembly files are removed during normal success or exception unwinding, and the final PDF is published only after assembly succeeds.
+Per-page layers are assembled in page order and overlaid on the source PDF. Visible source content remains, including ruled lines; the cleanup image is not substituted. Blank pages are preserved. Temporary file cleanup is best effort on return or exception. The tool publishes the final PDF only after assembly succeeds.
 
 The tool adds a layer without removing existing text. On a searchable PDF, this can duplicate text. Don’t use it if a digital signature must stay valid: it rewrites the PDF.
 
@@ -126,8 +149,10 @@ The tool adds a layer without removing existing text. On a searchable PDF, this 
 
 [`tests/integration/test_pdf_add_text_layer.cpp`](../tests/integration/test_pdf_add_text_layer.cpp) uses generated grids and text to check ordinary/merged cells, outside text, bounding coordinates, blank pages, visible-image preservation, and overwrite prevention. It also checks balanced merging, line-fringe cleanup, short-boundary selection, and preservation of legitimate nearby strokes.
 
+The same tests cover lazy worker initialization, reuse after a failed retry and column votes from later rows. With the [Docker build image](10_contributing.md#build-and-test):
+
 ```sh
-ctest --test-dir build -R '^pdf_add_text_layer\.' --output-on-failure
+docker run --rm --network none pdf-tools:dev-build ctest --test-dir /build -R '^pdf_add_text_layer\.' --output-on-failure
 ```
 
 These are behavioral and geometric checks, not a benchmark tied to the contents of a particular PDF.

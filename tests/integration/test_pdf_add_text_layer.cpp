@@ -2,6 +2,10 @@
 #include "ocr/pdf_add_text_layer.h"
 #include "support/working_directory.h"
 #include <cairo/cairo-pdf.h>
+#include <poppler/cpp/poppler-document.h>
+#include <poppler/cpp/poppler-page-renderer.h>
+#include <poppler/cpp/poppler-page.h>
+#include <opencv2/imgproc.hpp>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <fstream>
@@ -322,6 +326,99 @@ class CellRecognition : public testing::Test {
     }
 };
 
+TEST(CellWorker, DefersInitializationForBlankAndEdgeOnlyCellsAndReusesOneEngine) {
+    WorkerOcr worker;
+    cv::Mat page(100, 360, CV_8U, cv::Scalar(255));
+    page.row(0).setTo(0);
+    cv::Rect bounds(1, 1, 2, 2);
+    const std::vector<CellRegion> cells{{{{}, page.size()}, false, &bounds}};
+    CellStats stats{7, 3, 2, 1, 1};
+    EXPECT_TRUE(recognize_cells(page, page, cells, worker, dpi, stats).empty());
+    EXPECT_FALSE(worker.initialized());
+    EXPECT_TRUE(bounds.empty());
+    EXPECT_EQ(stats.calls, 0u);
+    EXPECT_EQ(stats.retries, 0u);
+    EXPECT_EQ(stats.retried_cells, 0u);
+    EXPECT_EQ(stats.recognized_pale_cells, 0u);
+    EXPECT_EQ(stats.changed_retry_cells, 0u);
+
+    page.setTo(255);
+    cv::putText(page, "12345", {40, 75}, cv::FONT_HERSHEY_SIMPLEX, 2, 0, 3);
+    const auto first = recognize_cells(page, page, cells, worker, dpi, stats);
+    ASSERT_TRUE(worker.initialized());
+    ASSERT_EQ(first.size(), 1u);
+    EXPECT_EQ(first.front().text, "12345");
+    EXPECT_FALSE(bounds.empty());
+    auto& engine = worker.engine();
+    engine.SetPageSegMode(tesseract::PSM_SPARSE_TEXT);
+    const auto next = recognize_cells(page, page, cells, worker, dpi, stats);
+    EXPECT_EQ(&worker.engine(), &engine);
+    EXPECT_EQ(engine.GetPageSegMode(), tesseract::PSM_SPARSE_TEXT);
+    EXPECT_EQ(engine.GetInputImage(), nullptr);
+    ASSERT_EQ(next.size(), 1u);
+    EXPECT_EQ(next.front().text, first.front().text);
+}
+
+TEST(CellWorker, ClearsFailedRetryAndReadsADifferentPageWithoutStaleResults) {
+    WorkerOcr worker;
+    auto& engine = worker.engine();
+    engine.SetPageSegMode(tesseract::PSM_SPARSE_TEXT);
+    cv::Mat page(100, 360, CV_8U, cv::Scalar(255));
+    cv::putText(page, "12345", {40, 75}, cv::FONT_HERSHEY_SIMPLEX, 2, 0, 3);
+    page.row(0).setTo(0); // A frame remnant forces a retry, even for clear text.
+    const std::vector<CellRegion> cells{{{{}, page.size()}}};
+    CellStats stats;
+    const auto first = recognize_cells(page, {}, cells, worker, dpi, stats);
+    ASSERT_EQ(first.size(), 1u);
+    EXPECT_EQ(first.front().text, "12345");
+    EXPECT_EQ(stats.calls, 1u);
+    EXPECT_EQ(stats.retries, 0u);
+
+    // Only the retry needs the gray page. Its short ROI fails after the first pass.
+    const auto short_gray = page.rowRange(0, 50);
+    EXPECT_THROW((void)recognize_cells(page, short_gray, cells, worker, dpi, stats), cv::Exception);
+    EXPECT_EQ(stats.retried_cells, 1u);
+    EXPECT_EQ(engine.GetPageSegMode(), tesseract::PSM_SPARSE_TEXT);
+    EXPECT_EQ(engine.GetInputImage(), nullptr);
+
+    page.setTo(255);
+    cv::putText(page, "67890", {80, 75}, cv::FONT_HERSHEY_SIMPLEX, 2, 0, 3);
+    const auto next = recognize_cells(page, page, cells, worker, dpi, stats);
+    ASSERT_EQ(next.size(), 1u);
+    EXPECT_EQ(next.front().text, "67890");
+    EXPECT_EQ(stats.retried_cells, 0u);
+    EXPECT_EQ(&worker.engine(), &engine);
+}
+
+TEST_F(CellRecognition, ConfirmingARetryDoesNotCountAsChangingTheReading) {
+    cv::Mat page(100, 360, CV_8U, cv::Scalar(255));
+    cv::putText(page, "12345", {40, 75}, cv::FONT_HERSHEY_SIMPLEX, 2, 0, 3);
+    page.row(0).setTo(0); // Force a border retry without changing the digits.
+    CellStats stats;
+    const auto words = recognize_cells(page, page, {{{{}, page.size()}}}, engine, dpi, stats);
+    ASSERT_EQ(words.size(), 1u);
+    EXPECT_EQ(words.front().text, "12345");
+    EXPECT_EQ(stats.retried_cells, 1u);
+    EXPECT_EQ(stats.retries, 1u);
+    EXPECT_EQ(stats.changed_retry_cells, 0u);
+    EXPECT_EQ(stats.recognized_pale_cells, 0u);
+}
+
+TEST_F(CellRecognition, RestoresPageStateAfterFailureFollowingAValidReading) {
+    cv::Mat page(100, 360, CV_8U, cv::Scalar(255));
+    cv::putText(page, "12345", {40, 75}, cv::FONT_HERSHEY_SIMPLEX, 2, 0, 3);
+    const CellRegion valid{{{}, page.size()}, false};
+    const CellRegion invalid{{0, 90, 100, 20}, false};
+    std::vector<parsing::tables_to_json::Word> words;
+    EXPECT_THROW(words = recognize_cells(page, {valid, invalid}, engine, dpi), cv::Exception);
+    EXPECT_TRUE(words.empty());
+    EXPECT_EQ(engine.GetPageSegMode(), tesseract::PSM_SPARSE_TEXT);
+    EXPECT_EQ(engine.GetInputImage(), nullptr);
+    words = recognize_cells(page, {valid}, engine, dpi);
+    ASSERT_EQ(words.size(), 1u);
+    EXPECT_EQ(words.front().text, "12345");
+}
+
 TEST_F(CellRecognition, RecoversSmallDigitsFromGrayAndStopsAfterTwoRetries) {
     cv::Mat gray(150, 360, CV_8U, cv::Scalar(255));
     const cv::Rect cell(80, 40, 220, 90);
@@ -332,13 +429,25 @@ TEST_F(CellRecognition, RecoversSmallDigitsFromGrayAndStopsAfterTwoRetries) {
     degraded(ink).setTo(0);
     CellStats stats;
     cv::Rect crop;
-    const auto words = recognize_cells(degraded, gray, {{cell, true, &crop}}, engine, dpi, stats);
+    ColumnProfile profile;
+    profile.observe("567", 1);
+    // With no retry source the degraded pale cell contributes no accepted word.
+    EXPECT_TRUE(recognize_cells(degraded, {}, {{cell, true}}, engine, dpi, stats).empty());
+    EXPECT_EQ(stats.calls, 1u);
+    EXPECT_EQ(stats.recognized_pale_cells, 0u);
+    EXPECT_EQ(stats.changed_retry_cells, 0u);
+    const auto words =
+        recognize_cells(degraded, gray, {{cell, true, &crop, &profile, 2}}, engine, dpi, stats);
+    // Even a recovered, confident number cannot supply the second profile vote.
+    EXPECT_EQ(profile.type(), Content::Unknown);
     EXPECT_EQ(crop & cell, crop);
     EXPECT_EQ(crop & ink, ink);
     EXPECT_LT(crop.area(), cell.area());
     EXPECT_EQ(stats.calls, 3u);
     EXPECT_EQ(stats.retries, 2u);
     EXPECT_EQ(stats.retried_cells, 1u);
+    EXPECT_EQ(stats.recognized_pale_cells, 1u);
+    EXPECT_EQ(stats.changed_retry_cells, 1u);
     EXPECT_EQ(engine.GetPageSegMode(), tesseract::PSM_SPARSE_TEXT);
     ASSERT_EQ(words.size(), 1u);
     EXPECT_EQ(words.front().text, "12345");
@@ -386,6 +495,35 @@ TEST_F(CellRecognition, RequiresImageAgreementToRetryAnAmbiguousNumber) {
         EXPECT_EQ(stats.retries, 2u);
         EXPECT_EQ(engine.GetPageSegMode(), tesseract::PSM_SPARSE_TEXT);
         EXPECT_STREQ(engine.GetStringVariable("tessedit_char_whitelist"), "");
+    }
+}
+
+TEST_F(CellRecognition, DefersContextualRetryUntilTwoLaterRowsVote) {
+    cv::Mat binary(300, 360, CV_8U, cv::Scalar(255));
+    // Distort just the first row in the cleaned image. The original says 12385.
+    for (int y : {165, 265})
+        cv::putText(binary, "12345", {60, y}, cv::FONT_HERSHEY_SIMPLEX, 1.3, 0, 2, cv::LINE_AA);
+    cv::Mat gray = binary.clone();
+    cv::putText(binary, "123B5", {60, 65}, cv::FONT_HERSHEY_SIMPLEX, 1.7, 0, 2, cv::LINE_AA);
+    cv::putText(gray, "12385", {60, 65}, cv::FONT_HERSHEY_SIMPLEX, 1.7, 0, 2, cv::LINE_AA);
+    for (int votes : {1, 2}) {
+        SCOPED_TRACE(votes);
+        ColumnProfile profile;
+        std::vector<CellRegion> cells;
+        for (int row = 0; row <= votes; ++row)
+            cells.push_back({{0, row * 100, 360, 100}, false, nullptr, &profile, size_t(row)});
+        CellStats stats;
+        const auto words = recognize_cells(binary, gray, cells, engine, dpi, stats);
+        ASSERT_EQ(words.size(), cells.size());
+        EXPECT_EQ(profile.type(), votes == 1 ? Content::Unknown : Content::Integer);
+        EXPECT_EQ(stats.retried_cells, votes == 1 ? 0u : 1u);
+        EXPECT_EQ(stats.retries, votes == 1 ? 0u : 2u);
+        EXPECT_EQ(stats.changed_retry_cells, votes == 1 ? 0u : 1u);
+        EXPECT_EQ(stats.recognized_pale_cells, 0u);
+        // With only one vote, keep the literal cleaned reading. It is not the
+        // ground truth for the gray source and must not be silently corrected.
+        EXPECT_EQ(words.front().text, votes == 1 ? "123B5" : "12385");
+        for (size_t i = 1; i < words.size(); ++i) EXPECT_EQ(words[i].text, "12345");
     }
 }
 

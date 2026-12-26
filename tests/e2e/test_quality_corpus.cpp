@@ -1,5 +1,6 @@
 #include "pipeline/pdf_extract_tables.h"
 #include "quality/compare.h"
+#include "quality/report.h"
 #include "support/working_directory.h"
 #include <cairo/cairo-pdf.h>
 #include <gtest/gtest.h>
@@ -108,6 +109,9 @@ TEST(QualityCorpus, MatchesIndependentLabelsWithParallelWorkers) {
     EXPECT_EQ(pages[1].skipped_empty, 1u);
     EXPECT_EQ(pages[1].ocr_calls, 1u);
     EXPECT_EQ(pages[1].ocr_retries, 0u);
+    EXPECT_EQ(pages[1].recovered_pale_cells, 1u);
+    EXPECT_EQ(pages[1].recognized_pale_cells, 1u);
+    EXPECT_EQ(pages[1].changed_retry_cells, 0u);
 }
 } // namespace
 
@@ -184,6 +188,7 @@ TEST(QualityCorpus, RetriesOnlyAmbiguousOutlinedTextBesideNativeAndBlankCells) {
         cairo_line_to(cr, x, 140);
     }
     cairo_stroke(cr);
+    label(cr, 35, 28, "OUTSIDE");
     label(cr, 35, 95, "0012");
     cairo_set_font_size(cr, 6.72);
     cairo_move_to(cr, 180, 95);
@@ -194,7 +199,18 @@ TEST(QualityCorpus, RetriesOnlyAmbiguousOutlinedTextBesideNativeAndBlankCells) {
     ASSERT_EQ(cairo_surface_status(pdf.get()), CAIRO_STATUS_SUCCESS);
     std::vector<PageMetrics> pages;
     std::ostringstream out;
-    write_result(out, measure_pdf("retry.pdf", 2, pages));
+    const auto result = measure_pdf("retry.pdf", 2, pages);
+    write_result(out, result);
+    std::ostringstream ordinary;
+    write_result(ordinary, process_pdf("retry.pdf", 2));
+    EXPECT_EQ(out.str(), ordinary.str());
+    const auto report = quality::make_report(result, pages, 2, 0);
+    EXPECT_EQ(report.at("result"), nlohmann::json::parse(ordinary.str()));
+    EXPECT_EQ(report.at("omittedNativeWords"), 1);
+    EXPECT_EQ(report.at("detectedCells"), 3);
+    EXPECT_EQ(report.at("exportedCells"), 3);
+    EXPECT_EQ(report.at("retriedCells"), 1);
+    EXPECT_EQ(report.dump().find("OUTSIDE"), std::string::npos);
     ASSERT_EQ(pages.size(), 1u);
     const auto& page = pages.front();
     EXPECT_EQ(page.native_cells, 1u);
@@ -208,6 +224,43 @@ TEST(QualityCorpus, RetriesOnlyAmbiguousOutlinedTextBesideNativeAndBlankCells) {
     EXPECT_EQ(row[0], "0012");
     EXPECT_NE(row[1], "");
     EXPECT_EQ(row[2], "");
+}
+
+TEST(QualityCorpus, KeepsRepeatedSignedCodesInTheirOwnCellsBelowASpanningHeader) {
+    using namespace parsing::process_pdf;
+    test_support::WorkingDirectory directory;
+    Surface pdf(cairo_pdf_surface_create("codes.pdf", 360, 200), cairo_surface_destroy);
+    Context context(cairo_create(pdf.get()), cairo_destroy);
+    auto* cr = context.get();
+    cairo_set_line_width(cr, 1);
+    cairo_rectangle(cr, 15, 10, 330, 180);
+    for (int y : {70, 130}) {
+        cairo_move_to(cr, 15, y);
+        cairo_line_to(cr, 345, y);
+    }
+    for (int x : {125, 235}) {
+        cairo_move_to(cr, x, 70);
+        cairo_line_to(cr, x, 190);
+    }
+    cairo_stroke(cr);
+    label(cr, 35, 48, "Code");
+    label(cr, 35, 108, "-0012");
+    label(cr, 255, 108, "-0012");
+    label(cr, 145, 168, "+0012");
+    cairo_show_page(cr);
+    cairo_surface_finish(pdf.get());
+    ASSERT_EQ(cairo_surface_status(pdf.get()), CAIRO_STATUS_SUCCESS);
+
+    std::ostringstream out;
+    std::vector<PageMetrics> pages;
+    write_result(out, measure_pdf("codes.pdf", 1, pages));
+    EXPECT_EQ(nlohmann::json::parse(out.str()), nlohmann::json::parse(R"([
+        {"page":1,"table":[["Code"],["-0012","","-0012"],["","+0012",""]]}
+    ])"));
+    ASSERT_EQ(pages.size(), 1u);
+    EXPECT_EQ(pages.front().native_cells, 4u);
+    EXPECT_EQ(pages.front().skipped_empty, 3u);
+    EXPECT_EQ(pages.front().ocr_calls, 0u);
 }
 
 TEST(QualityCorpus, PreservesNativeCodesAndOutlinedNumbersAcrossSpans) {

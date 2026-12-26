@@ -4,93 +4,69 @@
 
 ## Module boundaries
 
+The nine programs in `apps/` handle arguments, protocol dispatch, exit codes and error messages. The algorithms live in `src/`. Tests include headers and link the same core targets as the applications. See [CMakeLists.txt](../CMakeLists.txt) for the mapping from command names to targets.
+
 | Location / CMake target | Responsibility |
 |---|---|
-| `apps/` / nine executables | Protocol dispatch, positional arguments, exit codes, exception reporting |
-| `src/pipeline/` / `process_pdf_core`, `process_pdf_debug_core` | In-memory orchestration and diagnostic subprocess orchestration |
-| `src/image/` / transform cores and `line_detection` | Pixel transforms and shared line geometry |
-| `src/pdf/` / transform cores and `raster_writer` | Poppler rendering, Cairo raster-PDF output |
-| `src/ocr/` / `text_layer_pdf_core` | Region OCR, word coordinates, invisible PDF text assembly |
-| `src/tables/` / `detect_tables_pdf_core`, `tables_to_json_core` | Page selection and ruled-cell reconstruction |
-| `src/io/` / `parsing_io`, `cli_protocol` | Temporary resources, no-overwrite publication, subprocesses, binding protocol |
+| `src/pipeline/` / `process_pdf_core` | Schedule page workers, select a grid, combine native text and OCR, serialize ordered results |
+| `src/pipeline/` / `process_pdf_debug_core` | Run standalone tools in sequence and check their artifacts |
+| `src/image/` / transform cores, `line_detection`, fast binarization in `process_pdf_core` | Pixel operations and shared line geometry |
+| `src/pdf/` / `pdf_render`, `raster_writer`, transform cores | Validate and render pages, wrap transforms, write raster PDFs with Cairo |
+| `src/tables/` / `detect_tables_pdf_core`, `tables_to_json_core` | Select pages, repair rules, reconstruct cells, analyze structure, assign words and export tables |
+| `src/ocr/` / `cell_recognition` | Clean borders, analyze layout, manage Tesseract state, read regions and evaluate retries |
+| `src/ocr/` / `text_layer_pdf_core` | Use shared OCR preparation to create and overlay invisible PDF text |
+| `src/io/` / `parsing_io`, `cli_protocol` | Temporary resources, file publication, subprocesses and the JSON adapter |
 
-CLI entry points do not own image algorithms. Tests include headers and link the same core targets as the applications.
+Fast extraction links `cell_recognition`, not `text_layer_pdf_core`. It creates no searchable PDF, starts no stage programs and never checks `output/`. The [borderless experiment](9_pdf_extract_tables_from_text_layer.md#borderless-tables-test-only-experiment) and [quality reports](12_quality.md) belong to test targets, not installed commands.
 
 ## Fast pipeline
 
-`parsing::process_pdf::process_pdf(input, workers)` opens the PDF and reserves one result per page. It starts up to `min(workers, page_count)` tasks. Each task atomically claims a page and follows these steps:
+1. [The scheduler](../src/pipeline/pdf_extract_tables.cpp) validates the file and worker count (1–32, default 2). `process_pdf` and `measure_pdf` use the same loop. It reserves one result per source page and, for diagnostics, one metrics record per page. Up to `min(workers, page_count)` asynchronous tasks claim indices from an atomic counter. Each task writes only its own page slots.
+2. [`DocumentReader`](../src/pipeline/page_processing.cpp) owns the shared Poppler document. One mutex protects the page count, rendering and later text access. Under the lock, a worker loads a page, renders it once at 300 DPI and converts the borrowed BGR view to owned grayscale. The page and render die before the lock is released. Image processing and OCR run outside the lock.
+3. [Grid selection](9_pdf_extract_tables_from_text_layer.md#fast-grid-selection) starts with a fixed threshold of 180. It can also try a local mean threshold. Each candidate has its own denoised image, optional rotation, segments, repaired mask and grid. The selector caches aligned grayscale and structural evidence on demand. Diagnostics request evidence for the winner even when there was no tie. They do not change the choice.
+4. A rejected page or a retained frame with no cells needs no text access. Otherwise the worker loads the page again under the same lock, copies the native words and releases the lock **without rendering again**. It aligns the word boxes, assigns them by greatest overlap and checks them against the ink. Unsupported readings are discarded per cell, not mixed with replacement text.
+5. The worker [cleans borders and prepares cells](8_pdf_add_text_layer.md#fast-cell-preparation). A `WorkerOcr` belongs to one task. It initializes its `rus+eng` engine only at the first usable layout, then reuses it across pages. Workers never share engines. Only requested cells undergo OCR, never outside text. The worker assigns the returned words and exports the selected grid without detecting it again.
 
-1. Check the cropped page dimensions before rendering once at 300 DPI. Reject nonpositive dimensions and sizes that exceed signed integer limits for pixel counts or padded RGB row widths. This is not a memory budget.
-2. Convert the borrowed BGR render to an owned grayscale image before releasing the Poppler page and lock. Do not retain a view of the render. Start with a threshold of 180. [Check for faint rules and uneven paper](4_pdf_enhance_contrast.md#fast-pipeline) before trying a local mean threshold.
-3. Denoise and deskew each candidate, then check its line mask for a closed rectangle. Apply [local repairs](9_pdf_extract_tables_from_text_layer.md#local-rule-repair) before cell discovery. Pages without a closed rectangle have a [limited second chance](7_pdf_filter_table_pages.md#relationship-to-extraction). Compare connected groups of enclosed cells and use [line connectivity](7_pdf_filter_table_pages.md#structural-evidence-in-the-fast-pipeline) to resolve multi-cell ties.
-4. Reuse the selected grid, including its [logical cell ranges](9_pdf_extract_tables_from_text_layer.md#logical-cell-ranges). After [table-based deskewing](6_pdf_deskew_and_pdf_highlight_lines.md#fast-pipeline), apply the same affine transform to the grayscale source and PDF word boxes. Reuse the aligned grayscale image for structure checks and OCR.
-5. Only for pages with cells, reopen the page under the document lock to read word boxes without rendering again. Transform the boxes if needed and assign words by greatest overlap. Keep them if their boxes cover at least 95% of the dark pixels in the cell and pass the overlap and character checks. A short, detached horizontal stroke just left of the text can be a missing sign. Send that cell to OCR even when the stroke accounts for less than 5% of the ink. A plausible but incorrect text layer can still pass, including wrong digits inside a word box.
-6. Run worker-local Russian/English OCR only in cells that need it. Start with the denoised image. If a cell looks blank, check the original for pale text away from borders. Choose the [segmentation mode](8_pdf_add_text_layer.md#cell-layout) from the cleaned ink and [retry doubtful cells](8_pdf_add_text_layer.md#selective-cell-retries) at most twice. Accept recovered pale text only at a mean OCR confidence of 80 or higher.
-7. Export the same grid, including empty cells. No outside text is recognized.
+The scheduler sets a stop flag on a worker exception or a failure to launch a task. In-flight work may finish. It calls `get()` on **all** launched futures before rethrowing the saved exception. No extraction error produces a partial positional JSON array. Only after success does the CLI call `write_result` in source order. Every retained page advances the one-based `page` index, even if it exports nothing. No tables gives `[]`.
 
-A mutex lets only one worker access the Poppler document at a time. Workers can process images and run OCR in parallel. Each has its own OCR engine.
-
-Only active pages need image buffers, but all tables stay in memory until the program writes JSON. There is no hard memory limit. Large images and many workers with separate OCR engines can use a lot of RAM.
-
-If a worker fails, it sets a stop flag. Work in progress may finish. The core waits for every task before passing the error to the caller.
-
-On success, the core returns page results in source order. The CLI then writes JSON, flushes stdout and checks for write errors. Every selected page counts toward `page`, even if it has no cells to export.
+The CLI flushes stdout and checks for errors. A failed write or signal can still truncate the stream. Check the exit code and parse the complete array. The CLI limits OpenCV to one thread per operation; calling `process_pdf` does not change global OpenCV settings. Only active pages need raster buffers, but results accumulate until serialization. See [CPU and memory](1_build_and_usage.md#cpu-and-memory) and [performance comparisons](13_performance.md).
 
 ## Debug pipeline
 
-`process_pdf_debug(input, binaries)` runs six tools in order with default settings. Each reads the PDF from the previous step. Preprocessing and detection save pages as images in a PDF. OCR adds invisible text, and export reads it with Poppler. See the [stage list](1_build_and_usage.md).
+[Debug mode](../src/pipeline/pdf_extract_tables_debug.cpp) checks all six output paths and all six executable paths before starting. The CLI resolves helpers beside `/proc/self/exe`. It passes arguments directly, without a shell or a `PATH` search. Each [stage](1_build_and_usage.md#debug-pipeline) reads the previous PDF: contrast, denoising, deskewing, page filtering, text layering and finally text-layer export.
 
-The CLI uses `/proc/self/exe` to find the six tools beside its own executable. It passes arguments directly to each tool without a shell.
-
-If a stage fails, the pipeline stops. Earlier stages leave their files in place so you can inspect them.
-
-Fast mode passes images and words directly between libraries. It runs no helper programs and creates no searchable PDF. Debug mode renders pages again and reads text from a PDF layer, so the results can differ.
+If filtering succeeds without a PDF, debug mode stops successfully before OCR and export. A failed launch, abnormal child exit or missing required artifact stops the pipeline. Earlier files remain available. Standalone OCR uses `qpdf` from `PATH` for assembly. Repeated rendering, different page selection, outside OCR and reading the new text layer back through Poppler can all make debug output differ from fast output.
 
 ## Image, geometry, and text contracts
 
-The shared detector header is [`src/image/line_detection.h`](../src/image/line_detection.h). `detect(image, Options)` returns centerline endpoints, predominant orientation, angle, and average stroke thickness. Its geometry combines axis-aligned dark runs with slanted line detection. `minimum_fraction` is a projection-length threshold relative to page width for horizontal lines or page height for vertical lines; `inclusive` controls the boundary comparison.
-
-`rasterize(result, size)` constructs a mask from that geometry. It does not retrieve surrounding ink or dilate strokes. Consumers apply their own policies:
-
-- Deskewing and red-line visualization use 10% minimum projections.
-- Table-page detection, OCR cell discovery, and export use 2%.
-- OCR [checks local ink along cell edges](8_pdf_add_text_layer.md#border-profiles) to adjust a provisional erasure margin. Export performs restricted grid repairs. Neither changes the shared detector contract.
-
-The standalone tools normally use BGR (`CV_8UC3`). The fast pipeline keeps thresholded pages single-channel (`CV_8UC1`) through denoising, alignment, line detection and rule repair. It releases the geometry and erasure masks before OCR. See the [performance measurements](13_performance.md).
-
-Cells, masks, and `Word` boxes all use the top-left corner as the origin. Cells and masks use pixels. OCR and export use PDF points for word boxes: `points = pixels * 72 / dpi`. At 300 DPI, 100 pixels equal 24 points.
+- [`pdf_render`](../src/pdf/render.h) checks page dimensions, DPI, pixel counts, padded row width and storage arithmetic. These checks are not a memory budget. `pixel_view` and any subimages borrow the Poppler image's RGB or BGR storage. Keep the owner alive and unchanged, or copy the pixels. The standalone raster writer copies grayscale or BGR pixels into a Cairo-owned surface and checks the final PDF surface before publication.
+- Standalone transforms normally take `CV_8UC3` BGR. Contrast returns a single channel. Fast processing uses `CV_8UC1` after rendering. Without rotation, aligned grayscale shares the source buffer. With rotation, the selected transform produces a cached image on the expanded canvas. Cell subimages can be writable views, not independent copies.
+- [`line_detection::detect`](../src/image/line_detection.h) returns centerlines, orientation, angle and stroke thickness. Projection length is relative to page width for horizontal rules and height for vertical rules. Deskewing and highlighting use 10%; detection, cell discovery and export use 2%. `rasterize` draws geometry only. [Repair](9_pdf_extract_tables_from_text_layer.md#local-rule-repair) changes the geometry mask in place. [OCR erasure](8_pdf_add_text_layer.md#border-profiles) builds a separate mask for the pixels, not a new grid.
+- Masks and cell interiors use top-left page pixels. `Word` boxes and physical cell bounds use top-left PDF points: `points = pixels * 72 / dpi` (100 pixels at 300 DPI = 24 points). Use the [coordinate helpers](../src/pdf/coordinates.h). Apply the same [rotation](6_pdf_deskew_and_pdf_highlight_lines.md#fast-pipeline) to unrounded word edges in pixel space, then convert the enclosing box back to points. Tesseract boxes already include the recognition rectangle offset. Never add it a second time.
 
 Useful interfaces:
 
 | Header | Entry points / results |
 |---|---|
-| [`pdf/pdf_enhance_contrast.h`](../src/pdf/pdf_enhance_contrast.h) | `remove_low_contrast(image, threshold)` → binary image |
-| [`pdf/pdf_denoise.h`](../src/pdf/pdf_denoise.h) | `remove_noise(image, max_area, threshold)` → cleaned BGR image |
-| [`pdf/pdf_deskew.h`](../src/pdf/pdf_deskew.h) | `find_alignment(image)` → optional angle; `rotate_image(image, angle)` |
-| [`tables/pdf_filter_table_pages.h`](../src/tables/pdf_filter_table_pages.h) | `has_table(image)` → boolean |
-| [`ocr/pdf_add_text_layer.h`](../src/ocr/pdf_add_text_layer.h) | `recognize_image(bgr, ocr, image_dpi = 300)` → `vector<Word>` |
-| [`tables/pdf_extract_tables_from_text_layer.h`](../src/tables/pdf_extract_tables_from_text_layer.h) | `extract_tables(words, image, dpi = 300)` → `vector<Table>`; `extract_page(page)` |
+| [`pdf/pdf_enhance_contrast.h`](../src/pdf/pdf_enhance_contrast.h) | `remove_low_contrast(image, threshold)` returns a binary image |
+| [`pdf/pdf_denoise.h`](../src/pdf/pdf_denoise.h) | `remove_noise` returns a cleaned copy; `remove_noise_in_place` modifies its argument |
+| [`pdf/pdf_deskew.h`](../src/pdf/pdf_deskew.h) | `find_alignment`, `find_table_alignment`, `rotation`, `rotate_image` |
+| [`tables/pdf_filter_table_pages.h`](../src/tables/pdf_filter_table_pages.h) | `has_table(image)` and `has_table_mask(mask)` return a Boolean |
+| [`ocr/cell_recognition.h`](../src/ocr/cell_recognition.h) | `recognize_image` reads outside text and cells; `recognize_cells` reads only supplied regions |
+| [`tables/pdf_extract_tables_from_text_layer.h`](../src/tables/pdf_extract_tables_from_text_layer.h) | `extract_tables` takes words, image and matching DPI; `extract_page` reads a PDF page |
 
-For `recognize_image`, the caller supplies an initialized OCR engine and must not use it concurrently. The function validates a nonempty two-dimensional BGR image and positive DPI, leaves the input unchanged, clears recognition results, and restores page-segmentation mode. It returns outside text first, then cell words; callers should use coordinates, not vector order, to reconstruct layout.
-
-`extract_tables` expects the same page image/coordinate frame as its words, with a matching DPI. `Table` is `vector<vector<string>>`, not a rectangle guaranteed to have equal row lengths. Neither this API nor the JSON schema carries span metadata. The default PDF path is calibrated at 300 DPI; some image heuristics use fixed pixel sizes even when a lower-level API accepts another DPI.
+`Table` is a vector of rows of strings. Rows can differ in length. Neither this type nor the output JSON carries span metadata. The PDF path is calibrated at 300 DPI; some image heuristics use fixed pixel sizes even when a lower-level API accepts another DPI.
 
 ## File safety and integration
 
-Each tool writes a temporary file next to the destination. Once the file is complete, the tool creates a hard link at the final path. This requires a filesystem that supports hard links. An existing file or symlink blocks the operation.
+File tools require relative positional input paths; fast extraction also accepts absolute paths. File outputs are relative to the working directory. Tools finish writing in temporary storage on the destination filesystem. [`io::publish`](../src/io/files.cpp) creates the final name with a hard link. The filesystem must support hard links. An existing entry, even a dangling symlink or a file created after preflight, blocks publication. This is atomic for one final name, not a transaction across stages. `io::Temporary` attempts cleanup on return and exception without throwing. Neither crash durability nor cleanup after a forced stop is guaranteed.
 
-`io::Temporary` tries to remove temporary files on normal exit or during exception handling. Cleanup never throws. This approach avoids exposing incomplete files but cannot guarantee data survives a crash or cleanup runs after a forced stop.
+The [JSON adapter](3_cli_json_protocol.md) claims a private, single-use workspace with `.cli-protocol`, stages `input/document.pdf` and runs the same executable in positional mode there. It sends progress to stderr and captures the fast array in `result.json`. A requested output can be on another filesystem: the adapter copies to a temporary file beside the destination, then hard-links it into place. A conflict returns `output_exists`. The adapter checks the flush of its single stdout response; a broken stream is not a reason to send another response.
 
-Core file APIs throw exceptions. CLI adapters translate them into exit statuses. The fast CLI leaves diagnostics on stderr and configures OpenCV for serial operations before launching page workers. Calling `process_pdf` directly does not change global OpenCV settings. See [CPU and memory](1_build_and_usage.md#cpu-and-memory) for the OCR environment setting.
-
-The [JSON adapter](3_cli_json_protocol.md) wraps a legacy invocation in a child process with an invocation-specific working directory. It copies input, captures array output when needed, and reports absolute artifact paths. The caller owns workspace cleanup and process limits. The [PHP binding](https://github.com/mpa12/pdf-tables-to-json-php) adds workspace management, response validation, and timeout handling; it does not install or embed the C++ runtime.
-
-Treat processing as native document parsing, not a sandbox. Use private workspaces and appropriate process/container limits for untrusted input. Relative input validation alone does not restrict filesystem access to a sandbox. Password-requiring PDFs have no supported password option.
+Workspace files may remain even on failure. The caller owns cleanup, timeouts and resource limits. Relative path checks and private directories do not sandbox native PDF parsing. The [PHP binding](https://github.com/mpa12/pdf-tables-to-json-php) manages workspaces and responses separately from the native tools.
 
 ## Extending and diagnosing
 
-- Adjust pixel algorithms in `src/image/`, not CLI wrappers; cover boundaries with synthetic images.
-- Preserve the distinction between page selection, OCR cells, and exported cells. Their validation rules differ, so a positive detection result does not guarantee a nonempty table array.
-- When adding options, update the positional parser, core validation, protocol allowlist, tests, and language bindings together.
-- For missed tables, inspect preprocessing and geometry before changing OCR. For empty text in valid cells, check the text layer/models. For displaced text, check DPI and coordinate origins.
-- Validate semantic accuracy in the consuming application. Successful processing means the algorithm completed, not that recognized values are correct.
+- Keep pixel algorithms out of CLI wrappers. See [contributing](10_contributing.md) before adding options or changing contracts.
+- For missed tables, check page selection and grid geometry before OCR. For empty cells, check the text layer and models. For displaced text, check the coordinate frame and DPI.
+- A successful run or unchanged output does not establish accuracy. Check important values against the document or independent labels.
