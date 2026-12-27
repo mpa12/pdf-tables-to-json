@@ -7,6 +7,7 @@
 #include "support/working_directory.h"
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
+#include <algorithm>
 #include <cerrno>
 #include <csignal>
 #include <sys/resource.h>
@@ -389,13 +390,29 @@ TEST_F(CliProtocol, DebugPositionalModesKeepSeparateOutputsEvenWithoutTables) {
     const auto run = fs::path("output/debug") / name.stem();
     ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables_debug", {name.string()}));
     ASSERT_EQ(exit_code, 0) << stderr_text;
-    for (const auto* stage :
-         {"01_grayscale.pdf", "02_binary.pdf", "03_adaptive_binary.pdf", "04_denoised.pdf",
-          "05_deskew.pdf", "06_detected_lines.pdf", "07_repaired_lines.pdf",
-          "08_detected_tables.pdf", "09_table_rows.pdf", "10_table_columns.pdf",
-          "11_table_cells.pdf", "12_removed_borders.pdf", "13_cleaned.pdf", "14_text_source.pdf",
-          "15_ocr_regions.pdf", "16_ocr_result.pdf", "17_ocr_confidence.pdf", "18_ocr_retries.pdf",
-          "19_final_result.pdf"}) {
+    for (const auto* stage : {"01_grayscale.pdf",
+                              "01a_detected_artifacts.pdf",
+                              "01b_artifact_mask.pdf",
+                              "01c_corrected_grayscale.pdf",
+                              "02_binary.pdf",
+                              "03_adaptive_binary.pdf",
+                              "04_denoised.pdf",
+                              "05_deskew.pdf",
+                              "06_detected_lines.pdf",
+                              "07_repaired_lines.pdf",
+                              "08_detected_tables.pdf",
+                              "09_table_rows.pdf",
+                              "10_table_columns.pdf",
+                              "11_table_cells.pdf",
+                              "12_removed_borders.pdf",
+                              "13_cleaned.pdf",
+                              "14_text_source.pdf",
+                              "15_ocr_regions.pdf",
+                              "15a_artifact_ocr_regions.pdf",
+                              "16_ocr_result.pdf",
+                              "17_ocr_confidence.pdf",
+                              "18_ocr_retries.pdf",
+                              "19_final_result.pdf"}) {
         ASSERT_TRUE(fs::is_regular_file(run / stage)) << stage;
         EXPECT_EQ(parsing::pdf::open_document(run / stage)->pages(), 1);
     }
@@ -410,6 +427,7 @@ TEST_F(CliProtocol, DebugPositionalModesKeepSeparateOutputsEvenWithoutTables) {
     EXPECT_EQ(report.at("exportedTables"), 0);
     EXPECT_EQ(report.at("ocrCalls"), 0);
     EXPECT_EQ(report.at("pages").at(0).at("status"), "rejected");
+    EXPECT_EQ(report.at("pages").at(0).at("scanArtifacts"), Json::array());
     EXPECT_FALSE(fs::exists("output/contrast_docs"));
     ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables_debug", {name.string()}));
     EXPECT_EQ(exit_code, 1);
@@ -497,7 +515,7 @@ TEST_F(CliProtocol, DetailedDebugMapsPhysicalCellsToFastOutputAndRecordsRetries)
             EXPECT_EQ(open_document(file.path())->pages(), 4);
         }
     }
-    EXPECT_EQ(files, 21u);
+    EXPECT_EQ(files, 25u);
     const auto doc = open_document(run / "19_final_result.pdf");
     const auto page = load_page(*doc, 2);
     const auto text = page->text().to_utf8();
@@ -575,6 +593,95 @@ TEST_F(CliProtocol, DetailedDebugMapsPhysicalCellsToFastOutputAndRecordsRetries)
     EXPECT_TRUE(chosen.at("displayConfidence").is_number());
 }
 
+TEST_F(CliProtocol, PreservesOutlinedNumbersAcrossCleanAndShadowedPages) {
+    using namespace parsing::pdf;
+    Surface surface(cairo_pdf_surface_create("numbers.pdf", 480, 200), cairo_surface_destroy);
+    Context context(cairo_create(surface.get()), cairo_destroy);
+    auto* cr = context.get();
+    cairo_select_font_face(cr, "DejaVu Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+    cairo_set_font_size(cr, 18);
+    cairo_set_line_width(cr, 1);
+    for (bool shadow : {false, true}) {
+        if (shadow) {
+            // Cross the first digit in both rows and the entire lower text line.
+            cairo_set_source_rgb(cr, 0.9, 0.9, 0.9);
+            cairo_rectangle(cr, 43, 0, 2, 200);
+            cairo_rectangle(cr, 0, 138, 480, 2);
+            cairo_fill(cr);
+        }
+        cairo_set_source_rgb(cr, 0, 0, 0);
+        cairo_rectangle(cr, 15, 20, 450, 160);
+        cairo_move_to(cr, 15, 100);
+        cairo_line_to(cr, 465, 100);
+        for (int x : {165, 315}) {
+            cairo_move_to(cr, x, 20);
+            cairo_line_to(cr, x, 180);
+        }
+        cairo_stroke(cr);
+        const auto outline = [cr](int x, int y, const char* text) {
+            cairo_move_to(cr, x, y);
+            cairo_text_path(cr, text);
+            cairo_fill(cr);
+        };
+        outline(40, 66, "30");
+        outline(190, 66, "123 456");
+        outline(40, 146, "80");
+        outline(190, 146, "3 000 000");
+        outline(340, 146, "-30,50");
+        cairo_show_page(cr);
+    }
+    cairo_surface_finish(surface.get());
+    check_cairo(cairo_surface_status(surface.get()));
+
+    const auto rows = Json::parse(R"([["30","123 456",""],["80","3 000 000","-30,50"]])");
+    const Json expected = {{{"page", 1}, {"table", rows}}, {{"page", 2}, {"table", rows}}};
+    ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables", {"numbers.pdf", "2"}));
+    ASSERT_EQ(exit_code, 0) << stderr_text;
+    const auto fast = stdout_text;
+    EXPECT_EQ(Json::parse(fast), expected);
+    EXPECT_FALSE(fs::exists("output"));
+    Json response;
+    ASSERT_NO_FATAL_FAILURE(
+        invoke("pdf_extract_tables", request(root / "numbers.pdf"), "", response));
+    EXPECT_EQ(response.at("data"), expected);
+    EXPECT_EQ(response.at("hasTables"), true);
+    EXPECT_EQ(response.size(), 5u); // Version, status, artifacts, hasTables and data only.
+    ASSERT_EQ(response.at("artifacts").size(), 1u);
+    EXPECT_EQ(Json::parse(std::ifstream(response.at("artifacts").at("output").get<std::string>())),
+              expected);
+
+    ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables_debug", {"numbers.pdf"}));
+    ASSERT_EQ(exit_code, 0) << stderr_text;
+    const fs::path run = "output/debug/numbers";
+    std::ifstream result(run / "20_result.json");
+    EXPECT_EQ(std::string(std::istreambuf_iterator<char>(result), {}), fast);
+    const auto report = Json::parse(std::ifstream(run / "report.json"));
+    const auto& pages = report.at("pages");
+    ASSERT_EQ(pages.size(), 2u);
+    EXPECT_TRUE(pages[0].at("scanArtifacts").empty());
+    ASSERT_EQ(pages[1].at("scanArtifacts").size(), 2u);
+    const auto& clean = pages[0].at("tables").at(0).at("cells");
+    const auto& shaded = pages[1].at("tables").at(0).at("cells");
+    ASSERT_EQ(clean.size(), 6u);
+    ASSERT_EQ(shaded.size(), clean.size());
+    for (size_t i = 0; i < clean.size(); ++i) {
+        SCOPED_TRACE(clean[i].at("id").dump());
+        EXPECT_EQ(shaded[i].at("id"), clean[i].at("id"));
+        EXPECT_EQ(shaded[i].at("bounds"), clean[i].at("bounds"));
+        EXPECT_EQ(clean[i].at("artifact"), nullptr);
+        const bool crossed = clean[i].at("row") == 2 || clean[i].at("column") == 1;
+        const auto& attempts = shaded[i].at("attempts");
+        EXPECT_EQ(!shaded[i].at("artifact").is_null(), crossed);
+        if (crossed) {
+            ASSERT_EQ(attempts.size(), 3u);
+            EXPECT_EQ(attempts[1].at("retryReason"), "artifact");
+            EXPECT_EQ(attempts[2].at("preparation"), "corrected");
+        } else {
+            EXPECT_EQ(attempts.size(), clean[i].at("attempts").size());
+        }
+    }
+}
+
 TEST_F(CliProtocol, DetailedDebugRejectsUnsafeStemsAndSymlinkConflicts) {
     const auto name = pdf.filename().string();
     for (const auto* invalid : {"..pdf", "...pdf"}) {
@@ -613,6 +720,29 @@ TEST_F(CliProtocol, DetailedDebugDoesNotPublishTruncatedPdfsOnWriteFailure) {
     EXPECT_TRUE(stdout_text.empty());
     EXPECT_FALSE(stderr_text.empty());
     EXPECT_TRUE(fs::is_empty(fs::path("output/debug") / pdf.stem()));
+}
+
+TEST_F(CliProtocol, PublishesCorrectedPreviewBeforeLaterStagesAndResult) {
+    // Derive a write limit from this build's actual blank-page PDFs. Let the
+    // original-frame previews finish but fail while publishing a later overlay.
+    ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables_debug", {pdf.filename().string()}));
+    ASSERT_EQ(exit_code, 0) << stderr_text;
+    const auto reference = fs::path("output/debug") / pdf.stem();
+    const auto previews = {"01_grayscale.pdf", "01a_detected_artifacts.pdf",
+                           "01b_artifact_mask.pdf", "01c_corrected_grayscale.pdf"};
+    rlim_t limit = 0;
+    for (const auto* name : previews)
+        limit = std::max<rlim_t>(limit, fs::file_size(reference / name));
+    ASSERT_GT(fs::file_size(reference / "11_table_cells.pdf"), limit);
+    fs::copy_file(pdf, "limited.pdf");
+    ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables_debug", {"limited.pdf"}, false, limit));
+    ASSERT_EQ(exit_code, 1);
+    const fs::path run = "output/debug/limited";
+    for (const auto* name : previews)
+        EXPECT_EQ(parsing::pdf::open_document(run / name)->pages(), 1);
+    EXPECT_FALSE(fs::exists(run / "11_table_cells.pdf"));
+    EXPECT_FALSE(fs::exists(run / "report.json"));
+    EXPECT_FALSE(fs::exists(run / "20_result.json"));
 }
 
 TEST_F(CliProtocol, DetailedDebugRemovesUnfinishedPdfsOnLateFailure) {

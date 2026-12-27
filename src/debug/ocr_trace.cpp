@@ -5,11 +5,13 @@
 namespace parsing::debug {
 Attempt::Attempt(const text_layer_pdf::Candidate& candidate, cv::Point origin, RetryReason why)
     : mode(candidate.mode), preparation(candidate.preparation), crop(candidate.source + origin),
-      text(candidate.text), score(candidate.score), doubtful(candidate.doubtful),
-      below_confidence(candidate.below_confidence), reason(why) {
+      text(candidate.text), score(candidate.score), coverage(candidate.coverage),
+      doubtful(candidate.doubtful), below_confidence(candidate.below_confidence), reason(why) {
     // read_region already undid zoom and padding. Only the cell offset remains.
-    for (const auto& word : candidate.words)
+    for (const auto& word : candidate.words) {
         words.push_back({word.box + origin, word.text, word.confidence});
+        for (const auto& symbol : word.symbols) words.back().symbols.push_back(symbol + origin);
+    }
 }
 
 std::optional<double> Attempt::confidence() const {

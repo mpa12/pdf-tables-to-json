@@ -255,6 +255,99 @@ TEST(DebugOcr, RetryHistoryPreservesRejectedFirstCropAndUndoesZoomAndPaddingOnce
     EXPECT_EQ(engine.GetPageSegMode(), tesseract::PSM_SPARSE_TEXT);
 }
 
+TEST(DebugOcr, RetriesOnlyCrossedTextInTheAlignedFrame) {
+    test_support::WorkingDirectory directory;
+    pdf::Surface surface(cairo_pdf_surface_create("band.pdf", 360, 240), cairo_surface_destroy);
+    pdf::Context context(cairo_create(surface.get()), cairo_destroy);
+    auto* cr = context.get();
+    // The scanner stripe stays vertical while the paper and text are skewed.
+    cairo_set_source_rgb(cr, 0.9, 0.9, 0.9);
+    cairo_rectangle(cr, 71, 0, 2, 240);
+    cairo_fill(cr);
+    cairo_rotate(cr, 3 * CV_PI / 180);
+    cairo_set_source_rgb(cr, 0, 0, 0);
+    cairo_set_line_width(cr, 1);
+    cairo_rectangle(cr, 24, 20, 300, 180);
+    cairo_move_to(cr, 174, 20);
+    cairo_line_to(cr, 174, 200);
+    cairo_move_to(cr, 24, 110);
+    cairo_line_to(cr, 324, 110);
+    cairo_stroke(cr);
+    cairo_select_font_face(cr, "DejaVu Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+    cairo_set_font_size(cr, 16);
+    for (int y : {58, 84}) {
+        cairo_move_to(cr, 50, y);
+        cairo_text_path(cr, "12345");
+        cairo_fill(cr);
+    }
+    cairo_move_to(cr, 220, 70);
+    cairo_text_path(cr, "12345");
+    cairo_fill(cr);
+    cairo_move_to(cr, 50, 165);
+    cairo_show_text(cr, "12345");
+    cairo_show_page(cr);
+    cairo_surface_finish(surface.get());
+    pdf::check_cairo(cairo_surface_status(surface.get()));
+
+    std::vector<process_pdf::PageMetrics> ordinary, observed;
+    const auto plain = process_pdf::measure_pdf("band.pdf", 1, ordinary);
+    const auto traced = debug::trace_pdf("band.pdf", &observed);
+    EXPECT_EQ(plain.at(0).tables, traced.at(0).tables);
+    EXPECT_EQ(ordinary.at(0).ocr_calls, observed.at(0).ocr_calls);
+    EXPECT_EQ(ordinary.at(0).ocr_calls, 4u);
+    EXPECT_EQ(ordinary.at(0).ocr_retries, 2u);
+    EXPECT_EQ(ordinary.at(0).retried_cells, 1u);
+    const fs::path run = "output/debug/band";
+    const auto report = nlohmann::json::parse(std::ifstream(run / "report.json"));
+    const auto& page = report.at("pages").at(0);
+    EXPECT_NE(page.at("rotationDegrees"), 0);
+    ASSERT_EQ(page.at("scanArtifacts").size(), 1u);
+    const auto& cells = page.at("tables").at(0).at("cells");
+    ASSERT_EQ(cells.size(), 4u);
+    EXPECT_EQ(cells[1].at("attempts").size(), 1u);
+    EXPECT_EQ(cells[2].at("source"), "native");
+    EXPECT_TRUE(cells[2].at("attempts").empty());
+    EXPECT_TRUE(cells[3].at("attempts").empty());
+    const auto& header = cells[0];
+    EXPECT_EQ(header.at("id"), "R1C1");
+    EXPECT_EQ(header.at("exportPosition"), nlohmann::json::array({0, 0}));
+    EXPECT_EQ(header.at("finalText"), "12345\n12345");
+    const auto& attempts = header.at("attempts");
+    ASSERT_EQ(attempts.size(), 3u);
+    EXPECT_EQ(attempts[1].at("preparation"), "gray");
+    EXPECT_EQ(attempts[2].at("preparation"), "corrected");
+    EXPECT_EQ(attempts[1].at("crop"), attempts[2].at("crop"));
+    for (const auto& attempt : attempts) {
+        EXPECT_EQ(attempt.at("mode"), "block");
+        EXPECT_EQ(attempt.at("rawText"), "12345 12345");
+        ASSERT_EQ(attempt.at("words").size(), 2u);
+        for (size_t i = 0; i < 2; ++i) {
+            const auto& bounds = attempt.at("words")[i].at("bounds");
+            EXPECT_NEAR(bounds.at("x").get<double>(), 215, 8);
+            EXPECT_NEAR(bounds.at("y").get<double>(), 267 + 108 * i, 9);
+        }
+    }
+    for (const auto index : {1, 2}) {
+        const auto& symbols = attempts[index].at("words")[0].at("symbolBounds");
+        ASSERT_EQ(symbols.size(), 5u);
+        EXPECT_NEAR(symbols[0].at("x").get<double>(), 215, 8);
+        EXPECT_GT(attempts[index].at("inkCoverage").get<double>(), 0.9);
+    }
+    EXPECT_EQ(attempts[1].at("retryReason"), "artifact");
+    EXPECT_EQ(attempts[2].at("retryReason"), "artifact");
+    EXPECT_EQ(header.at("chosenAttempt"), 0);
+    EXPECT_EQ(header.at("artifact").at("decision"), "confirmed");
+    ASSERT_FALSE(header.at("artifact").at("evidence").empty());
+    EXPECT_EQ(cells[1].at("artifact"), nullptr);
+    EXPECT_EQ(cells[2].at("artifact"), nullptr);
+    EXPECT_EQ(ordinary[0].changed_retry_cells, 0u);
+    const auto doc = pdf::open_document(run / "15a_artifact_ocr_regions.pdf");
+    const auto view = pdf::load_page(*doc, 0);
+    EXPECT_GT(view->page_rect().width(), 360);
+    const auto bytes = view->text().to_utf8();
+    EXPECT_THAT(std::string(bytes.begin(), bytes.end()), HasSubstr("T1 R1C1"));
+}
+
 TEST(DebugOcr, NativeTraceKeepsPartialWordsAndMarksOcrStagesSkipped) {
     test_support::WorkingDirectory directory;
     make_document();
@@ -298,7 +391,8 @@ TEST(DebugOcr, NativeTraceKeepsPartialWordsAndMarksOcrStagesSkipped) {
         out, process_pdf::process_pdf("read.pdf", 1, process_pdf::TextMode::native));
     std::ifstream saved(run / "20_result.json");
     EXPECT_EQ(std::string(std::istreambuf_iterator<char>(saved), {}), out.str());
-    for (const auto* file : {"12_removed_borders.pdf", "13_cleaned.pdf", "18_ocr_retries.pdf"}) {
+    for (const auto* file : {"12_removed_borders.pdf", "13_cleaned.pdf",
+                             "15a_artifact_ocr_regions.pdf", "18_ocr_retries.pdf"}) {
         const auto doc = pdf::open_document(run / file);
         ASSERT_EQ(doc->pages(), 3);
         auto page = pdf::load_page(*doc, 2);

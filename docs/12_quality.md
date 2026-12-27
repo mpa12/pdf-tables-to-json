@@ -74,10 +74,10 @@ Only measurements have `pages[].stageMs`. These elapsed milliseconds cover conse
 | Stage | Includes |
 | --- | --- |
 | `render` | Waiting for the document lock, loading and rendering the page, and copying grayscale pixels |
-| `grid` | Trying the light grid, any full selection, and structure analysis of the winner |
+| `grid` | Trying the light grid, any full selection, scan profiles and structure analysis of the winner |
 | `words` | Waiting for and reading PDF words, alignment, assignment, both word assessments and any native-only cell counts |
 | `coverage` | Getting the aligned grayscale image, border cleanup and cell ink checks in automatic mode |
-| `reading` | Automatic routing, column profiles, pale recovery, layout, any OCR initialization, attempts, retries and clipping |
+| `reading` | Automatic routing, local scan correction, column profiles, pale recovery, layout, any OCR initialization, attempts, retries and clipping |
 | `export` | Building the in-memory tables, not writing JSON |
 
 ### Structural evidence
@@ -150,7 +150,7 @@ Each integer below appears on every page and at the top level. A top-level count
 | `retriedCells` | Distinct cells tried again once or twice. |
 | `recoveredPaleCells` | Apparently blank binary crops where `recover_text` restored ink before layout analysis. This is not OCR or a retry. |
 | `recognizedPaleCells` | Pale regions contributing at least one accepted nonempty word after clipping to the cell, before assignment or export. Count once, regardless of which attempt won. |
-| `changedRetryCells` | Cells where the selected gray or Otsu retry passed the confidence check and its nonempty text differed from the first reading, before clipping and export. |
+| `changedRetryCells` | Cells where the selected gray, corrected or Otsu retry passed the confidence check and its nonempty text differed from the first reading, before clipping and export. |
 
 **Retry rate:** `ocrCalls - ocrRetries` counts cells sent to OCR. Only for a positive denominator, compute `100 * retriedCells / (ocrCalls - ocrRetries)` percent. Use summed counts for a document rate, not an average of page percentages.
 
@@ -263,6 +263,16 @@ docker run --rm --network none -e OMP_THREAD_LIMIT=1 pdf-quality:local ctest --t
 `numericAccuracy` is Numeric Exact Match. The separate `PreservesNativeCodesAndOutlinedNumbersAcrossSpans` fixture has 12 labeled cells, including eight numeric references. It checks a spanning header, a two-row cell, outlined digits and native mixed-script identifiers. Run it alongside `MatchesIndependentLabelsWithParallelWorkers` (13 cells, four numeric references). Both fixtures include native PDF text, so their scores are not OCR-only accuracy. Percentages, dates, currency strings and parenthesized amounts fall outside the numeric metric; use Cell Exact Match to evaluate them when labeled. A byte-for-byte comparison without labels measures stability, not accuracy.
 
 The [synthetic corpus](../tests/e2e/test_quality_corpus.cpp) draws PDFs locally with Cairo and uses hand-written labels. It covers two tables on one page, a merged header, Russian and English, numbers, blanks, and mixed native and pale raster text with intact and broken borders. The original pipeline missed `Item` at the broken border. The test allows only this known omission or full recovery; the reference still includes the cell. The suite also checks repeated signed codes, ragged rows and blank neighbors. [Candidate tests](../tests/unit/test_cell_quality.cpp) distinguish retry confirmations from changed readings. No private PDF is required.
+
+## Scan artifact checks
+
+The [CLI test](../tests/e2e/test_cli_protocol.cpp) draws the same two-row grid twice. The second page has a vertical shadow through `30` and `80` and a horizontal shadow through `80`, `3 000 000` and `-30,50`. The clear `123 456` and the blank cell are controls. The digits are outlines, not selectable PDF text. The test checks the exact strings, row widths, cell bounds and retry routing. It compares ordinary output with the detailed result and checks the public protocol separately.
+
+For a private comparison, keep the full [debug reports](1_build_and_usage.md#debug-report) from both builds. Check `sourcePage` and `retainedPage` before matching tables. Compare physical bounds, logical ranges, spans and export positions even if all row lengths agree. Use `exportIndex` and `exportPosition` to find the exported string. Logical column numbers need not match positions in a ragged row.
+
+- Count pages with `scanArtifacts` separately from cells with a non-null `artifact`. A detected band need not cross a glyph. Compare views 01a–01c with the original render, and view 15a with the aligned OCR image.
+- An affected cell has a first attempt and two alternatives, `gray` and `corrected`. Both retries should say `artifact`. They can replace retries that were already needed, so the increase in `ocrCalls` need not equal twice the affected count. Compare the attempt history of unaffected cells as well as document totals.
+- Check the winning text and surrounding punctuation against the original PDF. Two alternatives can agree on an unsupported change. The worker keeps the first reading in that case, even if it is wrong. The numeric metric does not cover digits inside headers. Unchanged empty cells and unchanged `omittedNativeWords` do not rule out previously missed text.
 
 ## Light grid checks
 

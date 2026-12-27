@@ -54,7 +54,7 @@ endforeach()
 add_tool(pdf_extract_tables_from_text_layer tables_to_json tables src/tables/rule_repair.cpp src/tables/table_structure.cpp)
 target_link_libraries(tables_to_json_core PUBLIC line_detection pdf_render)
 add_library(cell_recognition src/ocr/cell_recognition.cpp src/ocr/border_cleanup.cpp src/debug/ocr_trace.cpp
-    src/ocr/cell_layout.cpp src/ocr/cell_quality.cpp src/ocr/column_profile.cpp src/ocr/tesseract_utils.cpp)
+    src/ocr/artifact_retry.cpp src/ocr/cell_layout.cpp src/ocr/cell_quality.cpp src/ocr/column_profile.cpp src/ocr/tesseract_utils.cpp)
 target_include_directories(cell_recognition PUBLIC src)
 target_link_libraries(cell_recognition PUBLIC tables_to_json_core PkgConfig::OCR)
 add_tool(pdf_add_text_layer text_layer_pdf ocr)
@@ -66,7 +66,8 @@ add_tool(pdf_extract_tables_debug process_pdf_debug pipeline src/debug/trace_pdf
 target_link_libraries(process_pdf_debug_core PUBLIC process_pdf_core PRIVATE raster_writer)
 add_tool(pdf_extract_tables process_pdf pipeline src/pipeline/page_processing.cpp
     src/pipeline/grid_selection.cpp src/pipeline/text_layer_analysis.cpp src/pipeline/cell_coverage.cpp
-    src/image/binarization.cpp src/debug/metrics.cpp src/tables/borderless.cpp)
+    src/image/binarization.cpp src/image/scan_artifacts.cpp src/image/scan_correction.cpp
+    src/debug/metrics.cpp src/tables/borderless.cpp)
 target_compile_definitions(pdf_extract_tables PRIVATE PDF_TOOLS_VERSION="${PROJECT_VERSION}")
 target_link_libraries(process_pdf_core PUBLIC contrast_pdf_core denoise_pdf_core rotate_pdf_core
     detect_tables_pdf_core cell_recognition tables_to_json_core nlohmann_json::nlohmann_json Threads::Threads PRIVATE pdf_render)

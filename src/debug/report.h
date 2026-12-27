@@ -1,6 +1,7 @@
 #pragma once
 #include "debug/page_trace.h"
 #include "debug/metrics.h"
+#include "image/scan_artifacts.h"
 #include "io/files.h"
 #include "pipeline/pdf_extract_tables.h"
 #include <chrono>
@@ -12,6 +13,7 @@ struct PageInfo {
     bool kept, adaptive, adaptive_evaluated, reconstructed;
     double rotation;
     tables_to_json::GroupConfidence confidence;
+    std::vector<scan_artifacts::Band> artifacts{};
 };
 
 // Own both temporary streams from preflight onward. Only the single tracing

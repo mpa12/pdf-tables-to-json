@@ -1,9 +1,14 @@
 #pragma once
 #include "debug/ocr_trace.h"
+#include "image/scan_artifacts.h"
 #include "tables/table_structure.h"
 #include <unordered_map>
 #include <opencv2/core.hpp>
 #include <optional>
+
+namespace parsing::scan_artifacts {
+class Correction;
+}
 
 namespace parsing::process_pdf::detail {
 struct GridSelection;
@@ -23,6 +28,8 @@ struct GridTrace {
     cv::Mat aligned; // Selected grayscale frame, shared only until border cleanup.
     CandidateTrace fixed;
     std::optional<CandidateTrace> adaptive;
+    std::vector<scan_artifacts::Band> artifacts;
+    const scan_artifacts::Correction* correction = nullptr; // Borrowed during grid_selected.
 };
 
 // Grid cells stay at stable addresses until export, including cells without a

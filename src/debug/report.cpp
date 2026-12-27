@@ -20,6 +20,22 @@ Json rectangle(const cv::Rect2d& box, double scale = 1) {
             {"height", box.height * scale}};
 }
 
+Json artifact_records(const std::vector<scan_artifacts::Band>& bands) {
+    auto records = Json::array();
+    for (const auto& band : bands) {
+        const bool vertical = band.orientation == scan_artifacts::Orientation::vertical;
+        auto spans = Json::array();
+        for (const auto& span : band.spans) spans.push_back(rectangle(span));
+        records.push_back({{"orientation", vertical ? "vertical" : "horizontal"},
+                           {"bounds", rectangle(band.bounds)},
+                           {"width", band.width()},
+                           {"background", band.background},
+                           {"strength", band.strength},
+                           {"spans", std::move(spans)}});
+    }
+    return records;
+}
+
 Json attempt_record(const Attempt& attempt) {
     auto words = Json::array();
     for (const auto& word : attempt.words) {
@@ -27,12 +43,18 @@ Json attempt_record(const Attempt& attempt) {
         words.push_back({{"text", word.text},
                          {"bounds", rectangle(word.box)},
                          {"confidence", valid ? Json(word.confidence) : Json(nullptr)}});
+        if (!word.symbols.empty()) {
+            auto& symbols = words.back()["symbolBounds"];
+            for (const auto& symbol : word.symbols) symbols.push_back(rectangle(symbol));
+        }
     }
     const auto mean = attempt.confidence();
-    const auto prep = attempt.preparation == Preparation::Cleaned ? "cleaned"
-                      : attempt.preparation == Preparation::Gray  ? "gray"
-                                                                  : "otsu";
+    const auto prep = attempt.preparation == Preparation::Cleaned     ? "cleaned"
+                      : attempt.preparation == Preparation::Gray      ? "gray"
+                      : attempt.preparation == Preparation::Corrected ? "corrected"
+                                                                      : "otsu";
     Json reason;
+    if (attempt.reason == RetryReason::artifact) reason = "artifact";
     if (attempt.reason == RetryReason::column) reason = "column";
     if (attempt.reason == RetryReason::doubtful) reason = "doubtful";
     return {{"mode", mode_name(attempt.mode)},
@@ -42,6 +64,7 @@ Json attempt_record(const Attempt& attempt) {
             {"words", std::move(words)},
             {"displayConfidence", mean ? Json(*mean) : Json(nullptr)},
             {"score", attempt.score},
+            {"inkCoverage", attempt.coverage},
             {"doubtful", attempt.doubtful},
             {"belowConfidence", attempt.below_confidence},
             {"retryReason", reason}};
@@ -78,6 +101,12 @@ Json cell_record(const OrderedTable& table, size_t i, const CellTrace& trace) {
     const auto& range = cell.range;
     auto attempts = Json::array();
     for (const auto& attempt : trace.attempts) attempts.push_back(attempt_record(attempt));
+    Json artifact;
+    if (trace.artifact) {
+        auto evidence = Json::array();
+        for (const auto& box : trace.artifact->evidence) evidence.push_back(rectangle(box));
+        artifact = {{"evidence", std::move(evidence)}, {"decision", trace.artifact->decision}};
+    }
     const bool native = trace.outcome == Outcome::native;
     const auto source = native ? "native" : trace.attempts.empty() ? "skipped" : "ocr";
     return {
@@ -101,6 +130,7 @@ Json cell_record(const OrderedTable& table, size_t i, const CellTrace& trace) {
         {"outcome", outcome_name(trace.outcome)},
         {"accepted", native || trace.outcome == Outcome::accepted},
         {"attempts", std::move(attempts)},
+        {"artifact", std::move(artifact)},
         {"chosenAttempt", trace.chosen ? Json(*trace.chosen) : Json(nullptr)},
         {"exportPosition", nullptr},
         {"finalText", nullptr}};
@@ -181,6 +211,7 @@ void Report::capture(const PageInfo& page, const tables_to_json::Grid& grid,
                 {"adaptiveEvaluated", page.adaptive_evaluated},
                 {"reconstructed", page.reconstructed},
                 {"rotationDegrees", page.rotation},
+                {"scanArtifacts", artifact_records(page.artifacts)},
                 {"dpi", pdf::default_dpi},
                 {"alignedSize", {{"width", page.size.width}, {"height", page.size.height}}},
                 {"tables", table_records(page, grid, cells, mapping, tables, tables_)}};

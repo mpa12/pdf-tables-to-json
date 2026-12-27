@@ -54,12 +54,12 @@ void draw_region(cairo_t* cr, const cv::Rect2d& box, const CellTrace& cell,
 OcrPdf::OcrPdf(const std::filesystem::path& run)
     : removed_(run / "12_removed_borders.pdf"), cleaned_(run / "13_cleaned.pdf"),
       source_(run / "14_text_source.pdf"), regions_(run / "15_ocr_regions.pdf"),
-      first_(run / "16_ocr_result.pdf"), confidence_(run / "17_ocr_confidence.pdf"),
-      retries_(run / "18_ocr_retries.pdf") {}
+      artifacts_(run / "15a_artifact_ocr_regions.pdf"), first_(run / "16_ocr_result.pdf"),
+      confidence_(run / "17_ocr_confidence.pdf"), retries_(run / "18_ocr_retries.pdf") {}
 
 void OcrPdf::skipped(cv::Size size, const std::string& status) {
     for (auto* stage :
-         {&removed_, &cleaned_, &source_, &regions_, &first_, &confidence_, &retries_})
+         {&removed_, &cleaned_, &source_, &regions_, &artifacts_, &first_, &confidence_, &retries_})
         stage->skipped(size, status);
 }
 
@@ -106,6 +106,32 @@ void OcrPdf::append(const cv::Mat& cleaned, const tables_to_json::Grid& grid,
           "rejected"});
     draw(regions_, OcrView::regions, "First-pass segmentation",
          {"Blue: recognition rectangle and mode   Dashed gray: skipped cell"});
+    artifacts_.append(
+        cleaned, page + " - artifact retries: blue crop, red stroke evidence", [&](cairo_t* cr) {
+            constexpr double scale = pdf::points_per_pixel(pdf::default_dpi);
+            for (size_t t = 0; t < tables.size(); ++t) {
+                const auto& table = tables[t];
+                for (size_t i = 0; i < table.cells.size(); ++i) {
+                    const auto* cell = table.cells[i];
+                    const auto& trace = cells.at(cell);
+                    if (!trace.artifact) continue;
+                    const auto& crop = trace.attempts.back().crop;
+                    blue.paint(cr);
+                    cairo_set_line_width(cr, 0.8);
+                    cairo_rectangle(cr, crop.x * scale, crop.y * scale, crop.width * scale,
+                                    crop.height * scale);
+                    cairo_stroke(cr);
+                    red.paint(cr, 0.65);
+                    for (const auto& ink : trace.artifact->evidence)
+                        cairo_rectangle(cr, ink.x * scale, ink.y * scale, ink.width * scale,
+                                        ink.height * scale);
+                    cairo_fill(cr);
+                    const auto box = cell->bounds;
+                    fitted_text(cr, {box.x, box.y, box.width, std::min(8., box.height)},
+                                "T" + std::to_string(t + 1) + " " + cell_id(table, i), 6);
+                }
+            }
+        });
     draw(first_, OcrView::first, "First reading before retries",
          {"Red outline: empty OCR reading or failed confidence check"});
     draw(confidence_, OcrView::confidence, "First-pass word mean (rounded down)",
@@ -119,7 +145,7 @@ void OcrPdf::append(const cv::Mat& cleaned, const tables_to_json::Grid& grid,
 
 void OcrPdf::publish(int expected_pages) {
     for (auto* stage :
-         {&removed_, &cleaned_, &source_, &regions_, &first_, &confidence_, &retries_})
+         {&removed_, &cleaned_, &source_, &regions_, &artifacts_, &first_, &confidence_, &retries_})
         stage->publish(expected_pages);
 }
 } // namespace parsing::debug

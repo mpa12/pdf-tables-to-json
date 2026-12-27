@@ -168,8 +168,10 @@ TEST(ProcessPdfDebug, TracesBothCandidatesAndRejectedPagesWithoutChangingExtract
             }
         }
     }
-    for (const std::string stage : {"01_grayscale.pdf", "02_binary.pdf", "03_adaptive_binary.pdf",
-                                    "04_denoised.pdf", "05_deskew.pdf"}) {
+    for (const std::string stage :
+         {"01_grayscale.pdf", "01a_detected_artifacts.pdf", "01b_artifact_mask.pdf",
+          "01c_corrected_grayscale.pdf", "02_binary.pdf", "03_adaptive_binary.pdf",
+          "04_denoised.pdf", "05_deskew.pdf"}) {
         SCOPED_TRACE(stage);
         const auto doc = pdf::open_document(run / stage);
         ASSERT_EQ(doc->pages(), 4);
@@ -208,7 +210,12 @@ TEST(ProcessPdfDebug, TracesBothCandidatesAndRejectedPagesWithoutChangingExtract
             const auto raster = pdf::pixel_view(image);
             // The pale grid is missing from fixed, but present in the selected images.
             const auto rule = cv::mean(raster(cv::Rect(399, 110, 3, 60)))[0];
-            if (i == 1 && stage == "01_grayscale.pdf")
+            if (stage == "01b_artifact_mask.pdf") {
+                EXPECT_EQ(rule, 0);
+                EXPECT_TRUE(pages[i].at("scanArtifacts").empty());
+            } else if (i == 1 &&
+                       (stage == "01_grayscale.pdf" || stage == "01a_detected_artifacts.pdf" ||
+                        stage == "01c_corrected_grayscale.pdf"))
                 EXPECT_NEAR(rule, 205, 10);
             else if (i == 1 && stage == "02_binary.pdf")
                 EXPECT_GT(rule, 245);
@@ -220,6 +227,69 @@ TEST(ProcessPdfDebug, TracesBothCandidatesAndRejectedPagesWithoutChangingExtract
             if (stage == "04_denoised.pdf") {
                 EXPECT_GT(raster.at<cv::Vec3b>(20, 20)[0], 245);
             }
+        }
+    }
+}
+
+TEST(ProcessPdfDebug, MarksOnlyTheOriginalStripeAndKeepsTheOrdinaryResult) {
+    using namespace parsing;
+    test_support::WorkingDirectory directory;
+    pdf::Surface surface(cairo_pdf_surface_create("stripe.pdf", 240, 216), cairo_surface_destroy);
+    pdf::Context context(cairo_create(surface.get()), cairo_destroy);
+    auto* cr = context.get();
+    cairo_set_source_rgb(cr, 0.78, 0.78, 0.78);
+    cairo_rectangle(cr, 96, 0, 1.92, 216);
+    cairo_fill(cr);
+    cairo_set_source_rgb(cr, 0, 0, 0);
+    cairo_rectangle(cr, 30, 48, 180, 120);
+    cairo_move_to(cr, 120, 48);
+    cairo_line_to(cr, 120, 168);
+    cairo_stroke(cr);
+    cairo_move_to(cr, 60, 100);
+    cairo_show_text(cr, "ABC");
+    cairo_show_page(cr);
+    cairo_show_page(cr);
+    cairo_surface_finish(surface.get());
+    pdf::check_cairo(cairo_surface_status(surface.get()));
+
+    const auto plain = process_pdf::process_pdf("stripe.pdf", 1);
+    ASSERT_FALSE(plain.at(0).tables.empty());
+    std::ostringstream bytes;
+    process_pdf::write_result(bytes, plain);
+    debug::trace_pdf("stripe.pdf");
+    const fs::path run = "output/debug/stripe";
+    EXPECT_EQ(read_bytes(run / "20_result.json"), bytes.str());
+    const auto pages = nlohmann::json::parse(read_bytes(run / "report.json")).at("pages");
+    EXPECT_TRUE(pages.at(1).at("scanArtifacts").empty());
+    const auto& bands = pages.at(0).at("scanArtifacts");
+    ASSERT_EQ(bands.size(), 1u);
+    const auto& band = bands.at(0);
+    EXPECT_EQ(band.at("orientation"), "vertical");
+    EXPECT_EQ(band.at("bounds").at("x"), 400);
+    EXPECT_EQ(band.at("width"), 8);
+    EXPECT_EQ(band.at("background"), 255);
+    EXPECT_NEAR(band.at("strength").get<int>(), 56, 1);
+    EXPECT_EQ(band.at("spans").at(0), band.at("bounds"));
+    for (const std::string stage : {"01_grayscale.pdf", "01a_detected_artifacts.pdf",
+                                    "01b_artifact_mask.pdf", "01c_corrected_grayscale.pdf"}) {
+        SCOPED_TRACE(stage);
+        const auto doc = pdf::open_document(run / stage);
+        const auto view = pdf::load_page(*doc, 0);
+        auto image = pdf::Renderer().render(*view, 300, "Cannot render stripe");
+        const auto pixels = pdf::pixel_view(image);
+        const auto stripe = pixels.at<cv::Vec3b>(320, 404);
+        const auto rule = pixels.at<cv::Vec3b>(320, 500);
+        if (stage == "01a_detected_artifacts.pdf") {
+            EXPECT_GT(stripe[2], stripe[0] + 70);
+            EXPECT_EQ(rule[2], rule[0]);
+        } else if (stage == "01b_artifact_mask.pdf") {
+            EXPECT_GT(stripe[0], 245);
+            EXPECT_LT(rule[0], 10);
+            EXPECT_LT(pixels.at<cv::Vec3b>(320, 390)[0], 10);
+        } else {
+            EXPECT_NEAR(stripe[0], stage == "01_grayscale.pdf" ? 199 : 255, 2);
+            EXPECT_LT(rule[0], 10);
+            EXPECT_LT(pixels.at<cv::Vec3b>(200, 404)[0], 10);
         }
     }
 }

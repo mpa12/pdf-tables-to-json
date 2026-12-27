@@ -43,6 +43,7 @@ struct CellRegion {
     debug::CellTrace* trace = nullptr;
     // Append clipped words here instead of returning them in the page-wide list.
     std::vector<tables_to_json::Word>* destination = nullptr;
+    cv::Mat corrected{}; // Optional owned cell crop in the aligned grayscale frame.
 };
 struct CellStats {
     size_t calls = 0;

@@ -1,12 +1,12 @@
 #include "ocr/cell_recognition.h"
 #include "debug/ocr_trace.h"
 #include "ocr/border_cleanup.h"
+#include "ocr/artifact_retry.h"
 #include "ocr/column_profile.h"
 #include "ocr/tesseract_utils.h"
 #include <opencv2/imgproc.hpp>
 #include <tesseract/resultiterator.h>
 #include <algorithm>
-#include <array>
 #include <optional>
 #include <stdexcept>
 #include <utility>
@@ -48,7 +48,7 @@ void set_image(tesseract::TessBaseAPI& ocr, const cv::Mat& pixels, int resolutio
 }
 
 enum class ConfidenceCheck { None, PaleInk };
-enum class RetryPolicy { Layout, Column };
+enum class RetryPolicy { Layout, Column, Artifact };
 
 ConfidenceCheck confidence_check(const CellRegion& cell) noexcept {
     return cell.pale ? ConfidenceCheck::PaleInk : ConfidenceCheck::None;
@@ -56,7 +56,7 @@ ConfidenceCheck confidence_check(const CellRegion& cell) noexcept {
 
 Candidate read_region(tesseract::TessBaseAPI& ocr, const cv::Rect& region,
                       tesseract::PageSegMode mode, Preparation preparation, cv::Point origin,
-                      int zoom, ConfidenceCheck check) {
+                      int zoom, ConfidenceCheck check, bool symbols = false) {
     constexpr int min_pale_confidence = 80;
     ocr.SetPageSegMode(mode);
     ocr.SetRectangle(region.x, region.y, region.width, region.height);
@@ -66,23 +66,43 @@ Candidate read_region(tesseract::TessBaseAPI& ocr, const cv::Rect& region,
         check == ConfidenceCheck::PaleInk && ocr.MeanTextConf() < min_pale_confidence;
     std::unique_ptr<tesseract::ResultIterator> iterator(ocr.GetIterator());
     if (!iterator) return result;
+    const auto box = [&](const tesseract::ResultIterator& it, tesseract::PageIteratorLevel level) {
+        int left, top, right, bottom;
+        if (!it.BoundingBox(level, &left, &top, &right, &bottom)) return cv::Rect{};
+        // Tesseract already includes SetRectangle's offset. Undo only the image transform.
+        return cv::Rect(cv::Point(left / zoom, top / zoom),
+                        cv::Point((right + zoom - 1) / zoom, (bottom + zoom - 1) / zoom)) +
+               origin;
+    };
     constexpr auto level = tesseract::RIL_WORD;
     do {
         std::unique_ptr<char[]> text(iterator->GetUTF8Text(level));
-        int left, top, right, bottom;
-        if (!text || !text[0] || !iterator->BoundingBox(level, &left, &top, &right, &bottom))
-            continue;
-        // Tesseract already includes SetRectangle's offset. Undo only the image transform.
-        const cv::Rect box(cv::Point(left / zoom, top / zoom),
-                           cv::Point((right + zoom - 1) / zoom, (bottom + zoom - 1) / zoom));
-        result.words.push_back({box + origin, text.get(), iterator->Confidence(level)});
+        if (!text || !text[0]) continue;
+        const auto bounds = box(*iterator, level);
+        if (bounds.empty()) continue;
+        result.words.push_back({bounds, text.get(), iterator->Confidence(level)});
+        if (symbols) {
+            // Inspect the existing recognition, without advancing the word iterator.
+            auto symbol = *iterator;
+            do {
+                result.words.back().symbols.push_back(box(symbol, tesseract::RIL_SYMBOL));
+            } while (!symbol.IsAtFinalElement(level, tesseract::RIL_SYMBOL) &&
+                     symbol.Next(tesseract::RIL_SYMBOL));
+        }
     } while (iterator->Next(level));
     return result;
 }
 
-Candidate retry_cell(tesseract::TessBaseAPI& ocr, const cv::Mat& gray, const CellLayout& layout,
-                     int resolution, ConfidenceCheck check, Preparation preparation,
-                     RetryPolicy policy) {
+struct RetryInput {
+    cv::Mat pixels;
+    cv::Rect roi;
+    cv::Point origin;
+    int zoom;
+    tesseract::PageSegMode mode;
+};
+
+RetryInput prepare_retry(const cv::Mat& gray, const CellLayout& layout, int resolution,
+                         Preparation preparation, RetryPolicy policy) {
     constexpr double small_glyphs_per_inch = 18.0;
     constexpr int small_glyph_zoom = 2;
     constexpr int min_padding_px = 2;
@@ -94,29 +114,38 @@ Candidate retry_cell(tesseract::TessBaseAPI& ocr, const cv::Mat& gray, const Cel
         min_padding_px, cvRound(layout.height * (otsu ? otsu_padding_ratio : gray_padding_ratio)));
     // Include nearby punctuation but leave distant frame remnants outside the crop.
     const int margin = std::max(pad, layout.content.height / 3);
+    // A shadow may join one glyph to a long line, excluding it from content.
+    // Keep the entire first rectangle for both halves of the paired comparison.
     const auto roi =
-        (layout.content + cv::Size(2 * margin, 2 * margin) - cv::Point(margin, margin)) &
-        layout.bounds;
+        policy == RetryPolicy::Artifact
+            ? layout.bounds
+            : (layout.content + cv::Size(2 * margin, 2 * margin) - cv::Point(margin, margin)) &
+                  layout.bounds;
     // Thresholding and padding must not modify the source of the next retry.
     cv::Mat crop = gray(roi).clone();
     if (otsu) cv::threshold(crop, crop, 0, 255, cv::THRESH_BINARY | cv::THRESH_OTSU);
     cv::copyMakeBorder(crop, crop, pad, pad, pad, pad, cv::BORDER_CONSTANT, 255);
     if (zoom > 1) cv::resize(crop, crop, {}, zoom, zoom, cv::INTER_CUBIC);
-    set_image(ocr, crop, resolution * zoom);
     auto mode = layout.mode;
     if (policy == RetryPolicy::Column) {
         // Keep both passes unrestricted: a whitelist can hide signs, units and code letters.
         mode = tesseract::PSM_SINGLE_LINE;
-    } else if (!otsu) {
+    } else if (policy == RetryPolicy::Layout && !otsu) {
         if (layout.multiline)
             mode = tesseract::PSM_SPARSE_TEXT;
         else
             mode = mode == tesseract::PSM_SINGLE_LINE ? tesseract::PSM_SINGLE_BLOCK
                                                       : tesseract::PSM_SINGLE_LINE;
     }
-    auto result = read_region(ocr, {{}, crop.size()}, mode, preparation,
-                              roi.tl() - cv::Point(pad, pad), zoom, check);
-    result.source = roi;
+    return {crop, roi, roi.tl() - cv::Point(pad, pad), zoom, mode};
+}
+
+Candidate retry_cell(tesseract::TessBaseAPI& ocr, const RetryInput& input, int resolution,
+                     ConfidenceCheck check, Preparation preparation, RetryPolicy policy) {
+    set_image(ocr, input.pixels, resolution * input.zoom);
+    auto result = read_region(ocr, {{}, input.pixels.size()}, input.mode, preparation, input.origin,
+                              input.zoom, check, policy == RetryPolicy::Artifact);
+    result.source = input.roi;
     return result;
 }
 
@@ -146,27 +175,55 @@ Candidate select_reading(Initial& initial, const cv::Mat& gray, tesseract::TessB
                          int image_dpi, CellStats* stats) {
     auto& [cell, layout, first] = initial;
     const auto type = cell.profile ? cell.profile->type() : Content::Unknown;
-    const bool contextual = contextual_retry(first, layout, type);
+    std::vector<cv::Rect> evidence;
+    if (!gray.empty() && !cell.corrected.empty())
+        evidence = artifact_evidence(layout, gray(cell.bounds), cell.corrected, image_dpi);
+    const bool artifact = !evidence.empty();
+    const bool contextual = !artifact && contextual_retry(first, layout, type);
+    static_assert(max_attempts == 3);
     std::vector<Candidate> candidates;
     candidates.push_back(std::move(first));
-    if (!gray.empty() && (candidates.front().doubtful || contextual)) {
+    size_t chosen = 0;
+    if (!gray.empty() && (artifact || candidates.front().doubtful || contextual)) {
         if (stats) ++stats->retried_cells;
-        constexpr std::array retry_order{Preparation::Gray, Preparation::Otsu};
-        static_assert(1 + retry_order.size() == max_attempts);
-        const auto policy = contextual ? RetryPolicy::Column : RetryPolicy::Layout;
-        for (const auto preparation : retry_order) {
-            candidates.push_back(retry_cell(ocr, gray(cell.bounds), layout, image_dpi,
-                                            confidence_check(cell), preparation, policy));
+        const auto source = gray(cell.bounds);
+        const auto policy = artifact     ? RetryPolicy::Artifact
+                            : contextual ? RetryPolicy::Column
+                                         : RetryPolicy::Layout;
+        const auto retry = [&](const RetryInput& input, Preparation prep) {
+            candidates.push_back(
+                retry_cell(ocr, input, image_dpi, confidence_check(cell), prep, policy));
             evaluate(candidates.back(), layout, image_dpi);
-            if (!candidates.back().below_confidence && !candidates.back().text.empty() &&
-                candidates.back().text == candidates.front().text)
-                break;
+        };
+        const auto original = prepare_retry(source, layout, image_dpi, Preparation::Gray, policy);
+        retry(original, Preparation::Gray);
+        if (artifact) {
+            // A confirmed crossing takes both slots even if gray repeated the first reading.
+            const auto corrected =
+                prepare_retry(cell.corrected, layout, image_dpi, Preparation::Corrected, policy);
+            retry(corrected, Preparation::Corrected);
+            const auto choice =
+                select_artifact(candidates, evidence,
+                                cv::norm(original.pixels, corrected.pixels, cv::NORM_INF) > 0);
+            chosen = choice.chosen;
+            if (cell.trace) {
+                for (auto& box : evidence) box += cell.bounds.tl();
+                cell.trace->artifact = debug::ArtifactTrace{std::move(evidence), choice.decision};
+            }
+        } else {
+            const auto& second = candidates.back();
+            if (second.below_confidence || second.text.empty() ||
+                second.text != candidates.front().text)
+                retry(prepare_retry(source, layout, image_dpi, Preparation::Otsu, policy),
+                      Preparation::Otsu);
+            chosen =
+                contextual ? select_contextual(candidates, type) : select_candidate(candidates);
         }
     }
-    const auto chosen =
-        contextual ? select_contextual(candidates, type) : select_candidate(candidates);
     if (cell.trace) {
-        const auto retry = contextual ? debug::RetryReason::column : debug::RetryReason::doubtful;
+        const auto retry = artifact     ? debug::RetryReason::artifact
+                           : contextual ? debug::RetryReason::column
+                                        : debug::RetryReason::doubtful;
         auto& attempts = cell.trace->attempts;
         attempts.reserve(candidates.size());
         for (const auto& candidate : candidates)
@@ -225,7 +282,8 @@ recognize_regions(const cv::Mat& cleaned, const std::vector<CellRegion>& cells, 
         evaluate(first, *layout, image_dpi);
         if (cell.profile && profile_evidence(first, *layout))
             cell.profile->observe(first.text, cell.row);
-        if (!retain_ink(first, *layout, cell.profile)) layout->ink.release();
+        if (cell.corrected.empty() && !retain_ink(first, *layout, cell.profile))
+            layout->ink.release();
         initial.push_back({cell, std::move(*layout), std::move(first)});
     }
     // Freeze first-pass evidence before retrying; later guesses never vote.

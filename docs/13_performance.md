@@ -80,6 +80,12 @@ docker run --rm --network none -u "$(id -u):$(id -g)" -v "$run:/runs:ro" "$after
 
 If bytes differ, save the comparator report for each differing pair and inspect the arrays, diagnostics and stderr before attributing a speed change to an optimization. Compare medians at the **same** worker count: `100 * (after / before - 1)` is the percentage change for a positive baseline. A negative value means less time or memory. Compare one-worker time to N-worker time **within** a version for speedup. Identical predictions show stability on that input, not accuracy or a general performance guarantee.
 
+### Checking scan correction costs
+
+Keep single runs of whole documents separate from repeated runs of page samples. Use at least four pages per sample to exercise four workers. Include a page with a known crossing and a control with no retries. Compare every output within each build, including warm-ups. If the builds disagree, check each distinct pair against the same reference before interpreting the timings.
+
+Use a separate measurement to compare `ocrCells`, `ocrCalls`, `ocrRetries`, `retriedCells` and `changedRetryCells`. The [private trace](12_quality.md#scan-artifact-checks) shows which cells used the two artifact retries. Do not count those attempts twice. A page with no retries can still incur the cost of scanning for bands. Automatic extraction checks the original render when the selected grid has cells, before it knows which cells can use PDF words. It samples both axes without transposing the page. Only candidate OCR regions get corrected copies, which can stay in memory until the batch finishes. The full-page mask and corrected preview are debug work, not part of the ordinary CLI benchmark.
+
 ## Release comparison with the office baseline
 
 The baseline was `3e9769f` with the original office fixtures. This comparison includes all raster pipeline changes since then, not just grid selection. Both Release images ran the same bytes with the pinned models, 300 DPI, `OMP_THREAD_LIMIT=1`, eight logical CPUs and a 6 GiB limit on a shared Core i5-11300H host. The images took turns running first. These are medians of five ordinary CLI runs per image after one warm-up, with two requested workers. A single page uses one worker.

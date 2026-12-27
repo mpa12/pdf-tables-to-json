@@ -13,6 +13,6 @@ class OcrPdf {
     void publish(int expected_pages = -1);
 
   private:
-    StagePdf removed_, cleaned_, source_, regions_, first_, confidence_, retries_;
+    StagePdf removed_, cleaned_, source_, regions_, artifacts_, first_, confidence_, retries_;
 };
 } // namespace parsing::debug

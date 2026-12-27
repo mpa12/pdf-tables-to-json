@@ -5,11 +5,12 @@
 #include <vector>
 
 namespace parsing::text_layer_pdf {
-enum class Preparation { Cleaned, Gray, Otsu };
+enum class Preparation { Cleaned, Gray, Otsu, Corrected };
 struct Reading {
     cv::Rect box; // Cell-relative pixels in the original resolution.
     std::string text;
     float confidence;
+    std::vector<cv::Rect> symbols{}; // Only populated for paired artifact retries.
 };
 struct Candidate {
     tesseract::PageSegMode mode;

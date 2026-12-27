@@ -69,7 +69,7 @@ These operations do not change the grayscale retry source or the grid. A region 
 
 Only `recognize_cells` retries cells. The fast pipeline supplies the cleaned binary page and the aligned grayscale source with the same border mask. The single-image overloads reuse that image for retries. Passing an empty `gray` to the two-image API disables retries. Accepted native PDF words bypass OCR. Standalone PDF assembly and `recognize_image` still use one pass per region.
 
-The first pass uses the detected layout. A retry requires plausible interior ink: edge fragments, tiny isolated marks and tall vertical runs are poor evidence for horizontal OCR. Triggers include an empty reading, low mean or minimum word confidence, poor ink coverage, too few characters for the line width, suspicious punctuation and residual borders. Confidence is a ranking signal, not a probability. Without a [column mismatch](#logical-column-profiles), the retry order is:
+The first pass uses the detected layout. A retry requires plausible interior ink: edge fragments, tiny isolated marks and tall vertical runs are poor evidence for horizontal OCR. Triggers include an empty reading, low mean or minimum word confidence, poor ink coverage, too few characters for the line width, suspicious punctuation and residual borders. Confidence is a ranking signal, not a probability. Without a [scan artifact crossing](#scan-artifact-retries) or [column mismatch](#logical-column-profiles), the retry order is:
 
 1. Retry a grayscale crop with a different segmentation mode and white padding. Double the resolution for small components. Stop if the same nonempty text returns and clears the pale confidence check.
 2. Otherwise try local Otsu thresholding with wider padding and the original segmentation mode. There is no parameter sweep.
@@ -81,6 +81,16 @@ A different reading must not be shorter or doubtful. It needs at least two chara
 A pale first reading below the confidence limit still supplies its literal text, length and coverage for comparison. It cannot vote or enter the output. An eligible, non-doubtful retry can confirm the same text without counting as a change. The worker clips the winning word boxes to the cell, drops empty intersections and converts the rest to page points for assignment. See [diagnostic counters](12_quality.md#measurement-report) for the distinction between changed readings and recognized pale cells.
 
 In memory, the worker loads the cleaned page into Tesseract once, at the first usable cell. The fast path builds 32-bit RGB pixels directly from grayscale samples. Each `SetRectangle` clears the previous recognition results without reloading the page. Only after all first readings are complete can retries replace the page with individual crops. The batch guard clears the engine's page state and restores the caller's segmentation mode on return or exception.
+
+### Scan artifact retries
+
+In automatic extraction the worker looks for narrow gray bands on the original render. It estimates the paper brightness before rotation and border erasure. If an OCR cell intersects a possible band, the worker [corrects a copy](../src/image/scan_correction.cpp) of its aligned, border-cleaned grayscale pixels. It uses the selected rotation to look up the original profile. It keeps the binary layout and ink for scoring. Accepted PDF text and blank cells never enter this retry path.
+
+[Crossing evidence](../src/ocr/artifact_retry.cpp) requires an interior, glyph-sized component with ink near pixels that actually changed. A stripe across a margin, a gap between lines or blank paper does not suffice. The first word boxes may miss a damaged character, so the check uses local strokes even for a confident first reading.
+
+A crossing takes precedence over column and doubt triggers. The two retries use the full first rectangle and the same padding, zoom and segmentation, first on grayscale and then on corrected grayscale. A multiline block stays a block. Even if the first two texts match, the third attempt still runs. Pale cells keep the confidence gate on every attempt. The two retries do not vote in column profiles.
+
+The alternatives must come from distinct inputs, agree on the text and pass the quality checks. Both need a score of at least 85 and at least 85% ink coverage, with at most three percentage points of loss. They may change one letter or number in one word. Both OCR symbol boxes for the changed character must overlap the affected strokes. The changed word needs confidence of at least 80 in both retries. Signs, punctuation, other words and line positions must survive. Unlike an ordinary retry, this agreement does not require an eight-point score gain. The better scoring retry supplies all the words and boxes. A tie favors grayscale. If all texts match, the first reading stays unless it failed the pale gate. Unresolved conflicts keep the first reading, even if it cannot be exported. This conservative policy can miss real errors, and agreement is not proof of correctness.
 
 ### Logical column profiles
 

@@ -1,6 +1,7 @@
 #include "pipeline/page_processing.h"
 #include "pipeline/grid_selection.h"
 #include "image/binarization.h"
+#include "image/scan_correction.h"
 #include "ocr/border_cleanup.h"
 #include "ocr/cell_recognition.h"
 #include "ocr/column_profile.h"
@@ -8,6 +9,7 @@
 #include "pdf/pdf_enhance_contrast.h"
 #include "pdf/render.h"
 #include "tables/borderless.h"
+#include <algorithm>
 #include <cmath>
 #include <opencv2/imgproc.hpp>
 #include <chrono>
@@ -175,9 +177,16 @@ bool route_table(std::vector<tables_to_json::GridCell>& group, const TableCovera
 
 void read_cells(GridSelection& geometry, const cv::Mat& gray,
                 const std::vector<TableCoverage>& coverage, text_layer_pdf::WorkerOcr& ocr,
-                PageMetrics* metrics, debug::CellTraces* traces) {
+                const scan_artifacts::Correction& correction,
+                const std::vector<scan_artifacts::Band>& bands, PageMetrics* metrics,
+                debug::CellTraces* traces) {
     constexpr int binary_ink_threshold = 225;
     auto& binary = geometry.binary;
+    // Coarse rejection only. Correction uses inverse-mapped pixels in individual spans.
+    std::vector<cv::Rect2d> aligned_bands;
+    for (const auto& band : bands)
+        aligned_bands.push_back(geometry.transform ? geometry.transform->bounds(band.bounds)
+                                                   : cv::Rect2d(band.bounds));
     // The grid stays in place and map insertions keep profile addresses stable.
     std::map<std::pair<size_t, size_t>, text_layer_pdf::ColumnProfile> profiles;
     std::vector<text_layer_pdf::CellRegion> regions;
@@ -221,6 +230,9 @@ void read_cells(GridSelection& geometry, const cv::Mat& gray,
             // can share the same border pixels and already have verified words.
             regions.push_back({region, pale, &cell.ocr_bounds, profile, range ? range->row : 0,
                                trace, &cell.words});
+            if (std::any_of(aligned_bands.begin(), aligned_bands.end(),
+                            [&](const auto& box) { return !(box & cv::Rect2d(region)).empty(); }))
+                regions.back().corrected = correction.apply(gray, region, geometry.transform);
         }
     }
     if (regions.empty()) return;
@@ -277,7 +289,16 @@ PageResult process_page(DocumentReader& reader, int index, text_layer_pdf::Worke
         try_borderless(reader, index, extent, geometry, result.stats, metrics);
     }
     const bool virtual_grid = geometry.decision.borderless;
+    // Estimate on the original render, before alignment or border erasure. Only
+    // tracing needs scan diagnostics on pages that cannot request OCR.
+    std::vector<scan_artifacts::Band> bands;
+    if (observer ||
+        (mode == TextMode::automatic && !virtual_grid && geometry.kept && geometry.largest_group()))
+        bands = scan_artifacts::detect(gray, pdf::default_dpi);
+    const scan_artifacts::Correction correction(gray, bands, pdf::default_dpi);
     if (observer) {
+        trace->artifacts = bands;
+        trace->correction = &correction;
         trace->aligned = geometry.aligned_source(gray);
         auto& winner = geometry.adaptive ? *trace->adaptive : trace->fixed;
         if (!virtual_grid && geometry.largest_group())
@@ -322,7 +343,8 @@ PageResult process_page(DocumentReader& reader, int index, text_layer_pdf::Worke
             erase_borders(geometry, gray, metrics, observer);
             auto coverage = assess_tables(geometry, gray);
             if (times) times->coverage = lap();
-            read_cells(geometry, gray, coverage, ocr, metrics, observer ? &traces : nullptr);
+            read_cells(geometry, gray, coverage, ocr, correction, bands, metrics,
+                       observer ? &traces : nullptr);
             if (metrics) metrics->coverage = std::move(coverage);
             if (times) times->reading = lap();
             if (observer) observer->cells_read(geometry.binary, geometry.grid, traces);
