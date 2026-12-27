@@ -1,5 +1,4 @@
 #include "pipeline/page_processing.h"
-#include "debug/page_trace.h"
 #include "pipeline/grid_selection.h"
 #include "image/binarization.h"
 #include "ocr/border_cleanup.h"
@@ -8,6 +7,8 @@
 #include "pdf/coordinates.h"
 #include "pdf/pdf_enhance_contrast.h"
 #include "pdf/render.h"
+#include "tables/borderless.h"
+#include <cmath>
 #include <opencv2/imgproc.hpp>
 #include <chrono>
 #include <map>
@@ -24,31 +25,34 @@ int DocumentReader::page_count() {
     return document_->pages();
 }
 
-cv::Mat DocumentReader::grayscale(int index) {
+cv::Mat DocumentReader::grayscale(int index, bool* unchanged_frame) {
     std::lock_guard<std::mutex> lock(mutex_);
     const auto page = pdf::load_page(*document_, index);
     const pdf::Renderer renderer;
     auto rendered =
         renderer.render(*page, pdf::default_dpi, "Cannot render page " + std::to_string(index + 1));
+    if (unchanged_frame) {
+        const auto box = page->page_rect();
+        const double scale = pdf::pixels_per_point(pdf::default_dpi);
+        *unchanged_frame = page->orientation() == poppler::page::portrait && box.x() == 0 &&
+                           box.y() == 0 && std::abs(box.width() * scale - rendered.width()) <= 1 &&
+                           std::abs(box.height() * scale - rendered.height()) <= 1;
+    }
     // Convert the borrowed BGR view before Poppler releases its buffer.
     cv::Mat gray;
     cv::cvtColor(pdf::pixel_view(rendered), gray, cv::COLOR_BGR2GRAY);
     return gray;
 }
 
-std::vector<tables_to_json::Word> DocumentReader::words(int index) {
+std::vector<tables_to_json::Word> DocumentReader::words(int index,
+                                                        tables_to_json::WordFilterCounts* dropped) {
     std::lock_guard<std::mutex> lock(mutex_);
     const auto page = pdf::load_page(*document_, index);
-    return tables_to_json::page_words(*page);
+    return tables_to_json::page_words(*page, dropped);
 }
 
 namespace {
 constexpr double pixels_per_point = pdf::pixels_per_point(pdf::default_dpi);
-
-cv::Rect pixels(const cv::Rect2d& box) {
-    return {cvRound(box.x * pixels_per_point), cvRound(box.y * pixels_per_point),
-            cvRound(box.width * pixels_per_point), cvRound(box.height * pixels_per_point)};
-}
 
 // Rotate unrounded PDF edges in the same pixel frame as the selected grid.
 void align_word(tables_to_json::Word& word, const rotate_pdf::Rotation& transform) {
@@ -61,116 +65,143 @@ void align_word(tables_to_json::Word& word, const rotate_pdf::Rotation& transfor
     word.bottom = (box.y + box.height) / pixels_per_point;
 }
 
-// Even a small amount of uncovered ink may be a minus before a long number.
-bool has_detached_sign(const cv::Mat& uncovered, const cv::Rect& text) {
-    constexpr double min_width_in_text_heights = 0.15;
-    constexpr int min_aspect_ratio = 2;
-    if (text.x <= 0) return false;
-    const auto left = uncovered(cv::Rect(0, text.y, text.x, text.height));
-    std::vector<std::vector<cv::Point>> contours;
-    cv::findContours(left, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
-    for (const auto& contour : contours) {
-        const auto mark = cv::boundingRect(contour);
-        if (mark.width >= min_width_in_text_heights * text.height &&
-            mark.width >= min_aspect_ratio * mark.height && mark.br().x < text.x &&
-            text.x - mark.br().x < text.height)
-            return true;
-    }
-    return false;
-}
 } // namespace
 
-bool native_text_covers_ink(const tables_to_json::GridCell& cell, const cv::Rect& region,
-                            const cv::Mat& gray, debug::CellTrace* trace) {
-    const auto reject = [trace](const char* reason) {
-        if (trace) {
-            trace->native_rejected = true;
-            trace->native_rejection_reason = reason;
-        }
-        return false;
-    };
-    constexpr int ink_threshold = 225;
-    constexpr double max_word_to_cell_ratio = 2.0;
-    constexpr double min_inside_fraction = 0.9;
-    constexpr double max_overlap_fraction = 0.5;
-    constexpr double max_missing_ink_fraction = 0.05;
-    if (cell.words.empty()) return false;
-    cv::Mat ink = gray(region) < ink_threshold;
-    const int total = cv::countNonZero(ink);
-    if (!total) return reject("noInk");
-    cv::Mat covered = cv::Mat::zeros(region.size(), CV_8U);
-    cv::Rect text;
-    for (const auto& word : cell.words) {
-        if (word.text.find("\xef\xbf\xbd") != std::string::npos)
-            return reject("replacementCharacter");
-        const auto box =
-            pixels({word.left, word.top, word.right - word.left, word.bottom - word.top});
-        if (box.empty() || box.width > max_word_to_cell_ratio * region.width ||
-            box.height > max_word_to_cell_ratio * region.height)
-            return reject("invalidBox");
-        const auto local = (box & region) - region.tl();
-        if (local.empty() || local.area() < min_inside_fraction * box.width * box.height)
-            return reject("outsideCell");
-        if (!cv::countNonZero(ink(local))) return reject("wordWithoutInk");
-        if (cv::countNonZero(covered(local)) > max_overlap_fraction * local.area())
-            return reject("overlappingWords");
-        text |= local;
-        covered(local).setTo(255);
+void attach_pdf_words(GridSelection& selection, std::vector<tables_to_json::Word> words,
+                      tables_to_json::ExtractionStats& stats) {
+    if (selection.transform) {
+        for (auto& word : words) align_word(word, *selection.transform);
     }
-    ink.setTo(0, covered);
-    const int missing = cv::countNonZero(ink);
-    if (!missing) return true;
-    if (missing > max_missing_ink_fraction * total) return reject("uncoveredInk");
-    if (has_detached_sign(ink, text)) return reject("detachedSign");
-    return true;
+    tables_to_json::assign_words(selection.grid, words, &stats);
 }
 
 namespace {
-// Border erasure modifies both aligned images before OCR takes any cell views.
-std::vector<tables_to_json::Table> read_cells(GridSelection& geometry, cv::Mat& gray,
-                                              text_layer_pdf::WorkerOcr& ocr, PageMetrics* metrics,
-                                              debug::PageObserver* observer) {
-    constexpr int binary_ink_threshold = 225;
-    auto& grid = geometry.grid;
-    auto& binary = geometry.binary;
-    {
-        std::vector<cv::Rect> cells;
-        for (const auto& group : grid)
-            for (const auto& cell : group) cells.push_back(cell.interior);
-        if (metrics) metrics->detected_cells = cells.size();
-        const auto erase =
-            text_layer_pdf::border_erase_mask(gray, geometry.mask, cells, pdf::default_dpi);
-        if (observer) observer->borders_ready(gray, erase);
-        geometry.mask.release();
-        binary.setTo(255, erase);
-        gray.setTo(255, erase);
+// Only the opt-in fallback may read words before finding cells. The reader uses
+// the same document lock as for ruled pages. The detector moves each matched word
+// into its physical cell; assigning again would also pick up unrelated text.
+void try_borderless(DocumentReader& reader, int index, cv::Size2d extent, GridSelection& geometry,
+                    tables_to_json::ExtractionStats& stats, PageMetrics* metrics) {
+    tables_to_json::WordFilterCounts dropped;
+    auto words = reader.words(index, &dropped);
+    const auto evidence = assess_words(words, extent, dropped);
+    if (metrics) metrics->text_layer.emplace().page = evidence;
+    const auto count = words.size();
+    stats.omitted_words = count;
+    if (evidence.quality() != WordQuality::potentially_usable) return;
+    auto grid = tables_to_json::experimental::borderless(std::move(words), {});
+    if (grid.empty()) return;
+    for (const auto& group : grid)
+        for (const auto& cell : group) stats.omitted_words -= cell.words.size();
+    if (metrics) metrics->mapped_words = count - stats.omitted_words;
+    geometry.grid = std::move(grid);
+    geometry.kept = true;
+    geometry.decision.borderless = true;
+}
+
+// Coverage needs clean interiors even when no cell will go through OCR.
+void erase_borders(GridSelection& geometry, cv::Mat& gray, PageMetrics* metrics,
+                   debug::PageObserver* observer) {
+    std::vector<cv::Rect> cells;
+    for (const auto& group : geometry.grid)
+        for (const auto& cell : group) cells.push_back(cell.interior);
+    if (metrics) metrics->detected_cells = cells.size();
+    const auto erase =
+        text_layer_pdf::border_erase_mask(gray, geometry.mask, cells, pdf::default_dpi);
+    if (observer) observer->borders_ready(gray, erase);
+    geometry.mask.release();
+    geometry.binary.setTo(255, erase);
+    gray.setTo(255, erase);
+}
+
+void record_native_cells(const tables_to_json::Grid& grid, PageMetrics* metrics,
+                         debug::CellTraces* traces) {
+    if (!metrics && !traces) return;
+    for (const auto& group : grid) {
+        if (metrics) metrics->detected_cells += group.size();
+        for (const auto& cell : group) {
+            if (traces) {
+                auto& trace = (*traces)[&cell];
+                trace.outcome =
+                    cell.words.empty() ? debug::Outcome::no_mapped_words : debug::Outcome::native;
+                trace.mapped_words = cell.words.size();
+                trace.native_text = tables_to_json::cell_text(cell.words);
+            }
+            if (!metrics) continue;
+            if (cell.words.empty()) {
+                ++metrics->no_mapped_words;
+                continue;
+            }
+            ++metrics->native_cells;
+            for (const auto& word : cell.words) {
+                if (word.text.find("\xef\xbf\xbd") != std::string::npos) {
+                    ++metrics->replacement_cells;
+                    break;
+                }
+            }
+        }
     }
+}
+
+// Apply the assessment once. Only unresolved tables need column evidence or OCR jobs.
+bool route_table(std::vector<tables_to_json::GridCell>& group, const TableCoverage& table,
+                 PageMetrics* metrics, debug::CellTraces* traces) {
+    bool needs_ocr = false;
+    for (size_t i = 0; i < group.size(); ++i) {
+        auto& cell = group[i];
+        const auto& decision = table.cells[i];
+        auto* trace = traces ? &(*traces)[&cell] : nullptr;
+        if (trace) {
+            trace->coverage = decision;
+            trace->mapped_words = cell.words.size();
+            if (!cell.words.empty()) trace->native_text = tables_to_json::cell_text(cell.words);
+        }
+        if (decision.state == Coverage::reliable_native) {
+            if (trace) trace->outcome = debug::Outcome::native;
+            if (metrics) ++metrics->native_cells;
+        } else if (decision.state == Coverage::confirmed_empty) {
+            if (trace) trace->outcome = debug::Outcome::confirmed_empty;
+            if (metrics) ++metrics->skipped_empty;
+        } else {
+            if (trace && !cell.words.empty()) {
+                trace->native_rejected = true;
+                trace->native_rejection_reason = decision.reason;
+            }
+            cell.words.clear();
+            needs_ocr = true;
+        }
+    }
+    return needs_ocr;
+}
+
+void read_cells(GridSelection& geometry, const cv::Mat& gray,
+                const std::vector<TableCoverage>& coverage, text_layer_pdf::WorkerOcr& ocr,
+                PageMetrics* metrics, debug::CellTraces* traces) {
+    constexpr int binary_ink_threshold = 225;
+    auto& binary = geometry.binary;
     // The grid stays in place and map insertions keep profile addresses stable.
-    std::vector<std::map<size_t, text_layer_pdf::ColumnProfile>> profiles(grid.size());
+    std::map<std::pair<size_t, size_t>, text_layer_pdf::ColumnProfile> profiles;
     std::vector<text_layer_pdf::CellRegion> regions;
-    debug::CellTraces traces;
-    for (size_t table = 0; table < grid.size(); ++table) {
-        for (auto& cell : grid[table]) {
-            auto* trace = observer ? &traces[&cell] : nullptr;
-            const auto region = cell.interior & cv::Rect({}, gray.size());
-            if (region.empty()) continue;
+    for (const auto& table : coverage) {
+        auto& group = geometry.grid[table.group];
+        if (!route_table(group, table, metrics, traces)) continue;
+        for (size_t i = 0; i < group.size(); ++i) {
+            const auto state = table.cells[i].state;
+            if (state == Coverage::confirmed_empty) continue;
+            auto& cell = group[i];
+            auto* trace = traces ? &traces->at(&cell) : nullptr;
             const auto& range = cell.range;
             auto* profile = range && range->rowspan == 1 && range->colspan == 1
-                                ? &profiles[table][range->column]
+                                ? &profiles[{table.group, range->column}]
                                 : nullptr;
-            if (native_text_covers_ink(cell, region, geometry.adaptive ? binary : gray, trace)) {
-                if (trace) {
-                    trace->outcome = debug::Outcome::native;
-                    trace->native_text = tables_to_json::cell_text(cell.words);
-                }
+            if (state == Coverage::reliable_native) {
                 if (profile)
                     profile->observe(trace ? trace->native_text
                                            : tables_to_json::cell_text(cell.words),
                                      range->row);
-                if (metrics) ++metrics->native_cells;
                 continue;
             }
-            cell.words.clear();
+            const auto region = cell.interior & cv::Rect({}, gray.size());
+            if (region.empty()) continue;
             auto target = binary(region); // Writable ROI in the first-pass page.
             bool pale = !cv::countNonZero(target < binary_ink_threshold);
             if (pale) {
@@ -186,68 +217,124 @@ std::vector<tables_to_json::Table> read_cells(GridSelection& geometry, cv::Mat& 
                 pale = !cv::countNonZero(gray(region) < contrast_pdf::default_threshold);
             }
             if (trace) trace->pale = pale;
-            regions.push_back(
-                {region, pale, &cell.ocr_bounds, profile, range ? range->row : 0, trace});
+            // Do not reassign the clipped reading by overlap: a neighbouring cell
+            // can share the same border pixels and already have verified words.
+            regions.push_back({region, pale, &cell.ocr_bounds, profile, range ? range->row : 0,
+                               trace, &cell.words});
         }
     }
-    if (!regions.empty()) {
-        text_layer_pdf::CellStats stats;
-        const auto words = text_layer_pdf::recognize_cells(
-            binary, gray, regions, ocr, pdf::default_dpi, metrics ? &stats : nullptr);
-        if (metrics) {
-            metrics->recognized_pale_cells = stats.recognized_pale_cells;
-            metrics->changed_retry_cells = stats.changed_retry_cells;
-            metrics->ocr_calls = stats.calls;
-            metrics->ocr_retries = stats.retries;
-            metrics->retried_cells = stats.retried_cells;
-            metrics->skipped_empty += regions.size() - (stats.calls - stats.retries);
-        }
-        tables_to_json::assign_words(grid, words);
+    if (regions.empty()) return;
+    text_layer_pdf::CellStats stats;
+    (void)text_layer_pdf::recognize_cells(binary, gray, regions, ocr, pdf::default_dpi,
+                                          metrics ? &stats : nullptr);
+    if (metrics) {
+        metrics->accepted_ocr_cells = stats.accepted_cells;
+        metrics->recognized_pale_cells = stats.recognized_pale_cells;
+        metrics->changed_retry_cells = stats.changed_retry_cells;
+        metrics->ocr_calls = stats.calls;
+        metrics->ocr_retries = stats.retries;
+        metrics->retried_cells = stats.retried_cells;
+        metrics->skipped_empty += regions.size() - (stats.calls - stats.retries);
     }
+}
+} // namespace
+
+std::vector<tables_to_json::Table> export_cells(tables_to_json::Grid& grid,
+                                                const debug::CellTraces& traces,
+                                                debug::PageObserver* observer) {
     if (!observer) return tables_to_json::export_grid(std::move(grid));
-    observer->cells_read(binary, grid, traces);
     tables_to_json::ExportMap mapping;
     auto tables = tables_to_json::export_grid(grid, mapping);
     observer->cells_exported(grid, traces, mapping, tables);
     return tables;
 }
 
-} // namespace
-
 PageResult process_page(DocumentReader& reader, int index, text_layer_pdf::WorkerOcr& ocr,
-                        PageMetrics* metrics, debug::PageObserver* observer) {
+                        PageMetrics* metrics, debug::PageObserver* observer, const TextMode mode,
+                        GridPolicy policy, Borderless borderless) {
     using Clock = std::chrono::steady_clock;
     const auto start = metrics ? Clock::now() : Clock::time_point{};
-    auto gray = reader.grayscale(index);
-    auto geometry = [&] {
-        if (!observer) return select_grid(gray);
-        debug::GridTrace trace;
-        auto selected = select_grid(gray, &trace);
-        trace.aligned = selected.aligned_source(gray);
-        auto& winner = selected.adaptive ? *trace.adaptive : trace.fixed;
-        if (selected.largest_group()) (void)selected.ensure_structure(gray, &winner.confidence);
-        observer->grid_selected(index, gray, trace, selected);
-        return selected;
-    }();
+    // Do not charge drawing and PDF publication to extraction stages.
+    auto* times = metrics && !observer ? &metrics->stage_ms : nullptr;
+    auto previous = start;
+    const auto lap = [&] {
+        const auto now = Clock::now();
+        const std::chrono::duration<double, std::milli> elapsed = now - previous;
+        previous = now;
+        return elapsed.count();
+    };
+    bool unchanged_frame = false;
+    auto gray =
+        reader.grayscale(index, borderless == Borderless::enabled ? &unchanged_frame : nullptr);
+    if (times) times->render = lap();
+    std::optional<debug::GridTrace> trace;
+    auto geometry = select_grid(gray, observer ? &trace.emplace() : nullptr, policy);
     PageResult result;
+    const bool fallback = !geometry.kept && unchanged_frame && !geometry.transform;
+    const auto extent = cv::Size2d(gray.size()) / pixels_per_point;
+    if (fallback) {
+        if (times) times->grid = lap();
+        try_borderless(reader, index, extent, geometry, result.stats, metrics);
+    }
+    const bool virtual_grid = geometry.decision.borderless;
+    if (observer) {
+        trace->aligned = geometry.aligned_source(gray);
+        auto& winner = geometry.adaptive ? *trace->adaptive : trace->fixed;
+        if (!virtual_grid && geometry.largest_group())
+            (void)geometry.ensure_structure(gray, &winner.confidence);
+        observer->grid_selected(index, gray, *trace, geometry);
+        trace.reset();
+    }
     result.kept = geometry.kept;
-    if (metrics && geometry.kept) {
-        metrics->components = std::move(geometry.ensure_structure(gray));
+    if (metrics) {
+        metrics->text_mode = mode;
+        metrics->grid_decision = geometry.decision;
+        if (geometry.kept && !virtual_grid)
+            metrics->components = std::move(geometry.ensure_structure(gray));
         metrics->adaptive = geometry.adaptive;
     }
+    if (times && !fallback) times->grid = lap();
+    if (times && fallback && !virtual_grid) times->words = lap();
     // A selected frame can have contour groups but no reconstructible cells.
     if (geometry.kept && geometry.largest_group() != 0) {
-        auto native = reader.words(index);
-        gray = geometry.aligned_source(gray);
-        if (geometry.transform) {
-            for (auto& word : native) align_word(word, *geometry.transform);
+        if (!virtual_grid) {
+            tables_to_json::WordFilterCounts dropped;
+            auto words = reader.words(index, metrics ? &dropped : nullptr);
+            if (metrics) {
+                metrics->text_layer.emplace().page = assess_words(words, extent, dropped);
+                metrics->mapped_words = words.size();
+            }
+            attach_pdf_words(geometry, std::move(words), result.stats);
+            if (metrics) metrics->mapped_words -= result.stats.omitted_words;
         }
-        tables_to_json::assign_words(geometry.grid, native, &result.stats);
-        result.tables = read_cells(geometry, gray, ocr, metrics, observer);
+        if (metrics) {
+            metrics->text_layer->assigned = assess_assigned_words(
+                geometry.grid,
+                virtual_grid ? extent : cv::Size2d(geometry.binary.size()) / pixels_per_point);
+        }
+        debug::CellTraces traces;
+        if (virtual_grid || mode == TextMode::native) {
+            record_native_cells(geometry.grid, metrics, observer ? &traces : nullptr);
+            if (times) times->words = lap();
+        } else {
+            if (times) times->words = lap();
+            gray = geometry.aligned_source(gray);
+            erase_borders(geometry, gray, metrics, observer);
+            auto coverage = assess_tables(geometry, gray);
+            if (times) times->coverage = lap();
+            read_cells(geometry, gray, coverage, ocr, metrics, observer ? &traces : nullptr);
+            if (metrics) metrics->coverage = std::move(coverage);
+            if (times) times->reading = lap();
+            if (observer) observer->cells_read(geometry.binary, geometry.grid, traces);
+        }
+        result.tables = export_cells(geometry.grid, traces, observer);
+        if (times) times->export_cells = lap();
     }
-    if (metrics)
+    if (metrics) {
         metrics->milliseconds =
             std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+        if (observer) observer->page_finished(result, *metrics);
+    }
     return result;
 }
 } // namespace parsing::process_pdf::detail

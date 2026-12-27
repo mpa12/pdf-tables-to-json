@@ -33,16 +33,18 @@ fs::path claim_directory(const fs::path& input) {
 
 class TraceWriter final : public PageObserver {
   public:
-    explicit TraceWriter(const fs::path& run)
-        : report_(run), grayscale_(run / "01_grayscale.pdf"), fixed_(run / "02_binary.pdf"),
-          adaptive_(run / "03_adaptive_binary.pdf"), denoised_(run / "04_denoised.pdf"),
-          deskew_(run / "05_deskew.pdf"), geometry_(run), ocr_(run),
-          final_(run / "19_final_result.pdf") {}
+    TraceWriter(const fs::path& run, process_pdf::TextMode mode)
+        : mode_(mode), report_(run), grayscale_(run / "01_grayscale.pdf"),
+          fixed_(run / "02_binary.pdf"), adaptive_(run / "03_adaptive_binary.pdf"),
+          denoised_(run / "04_denoised.pdf"), deskew_(run / "05_deskew.pdf"), geometry_(run),
+          ocr_(run), final_(run / "19_final_result.pdf") {}
 
     void grid_selected(int index, const cv::Mat& gray, const GridTrace& trace,
                        const process_pdf::detail::GridSelection& selection) override {
         const auto page = "Page " + std::to_string(index + 1) + " - ";
-        const auto selected = selection.adaptive ? "selected adaptive" : "selected fixed";
+        const auto selected = selection.decision.borderless ? "selected borderless"
+                              : selection.adaptive          ? "selected adaptive"
+                                                            : "selected fixed";
         grayscale_.append(gray, page + "grayscale");
         fixed_.append(trace.fixed.binary, page + "fixed, " + selected);
         if (trace.adaptive)
@@ -50,9 +52,11 @@ class TraceWriter final : public PageObserver {
         else
             adaptive_.skipped(gray.size(), page + "adaptive skipped, " + selected);
         const auto& winner = selection.adaptive ? *trace.adaptive : trace.fixed;
-        denoised_.append(winner.denoised, page + selected);
-        const auto rotation =
-            winner.angle ? std::to_string(*winner.angle) + " degrees" : "no rotation";
+        const bool light = selection.decision.lightweight;
+        denoised_.append(winner.denoised, page + selected + (light ? ", denoise skipped" : ""));
+        const auto rotation = light          ? "deskew skipped, no rotation"
+                              : winner.angle ? std::to_string(*winner.angle) + " degrees"
+                                             : "no rotation";
         deskew_.append(winner.deskew, page + selected + ", " + rotation);
         status_ = page + selected + (selection.kept ? ", kept" : ", rejected");
         geometry_.append(trace.aligned, winner, selection.grid, status_);
@@ -60,8 +64,12 @@ class TraceWriter final : public PageObserver {
                  trace.adaptive.has_value(), !winner.after.empty(), winner.angle.value_or(0),
                  winner.confidence};
         if (!selection.kept || !selection.largest_group()) {
-            ocr_.skipped(page_.size, status_);
+            ocr_.skipped(page_.size, status_ + " - skipped: no cells");
             cells_exported(selection.grid, {}, {}, {});
+        } else if (selection.decision.borderless) {
+            ocr_.skipped(page_.size, status_ + " - skipped: virtual cells");
+        } else if (mode_ == process_pdf::TextMode::native) {
+            ocr_.skipped(page_.size, status_ + " - skipped: native mode");
         }
     }
 
@@ -78,21 +86,26 @@ class TraceWriter final : public PageObserver {
                         const tables_to_json::ExportMap& mapping,
                         const std::vector<tables_to_json::Table>& tables) override {
         draw_final(final_, page_.size, status_, mapping, tables);
-        report_.append(page_, grid, cells, mapping, tables);
+        report_.capture(page_, grid, cells, mapping, tables);
     }
 
-    void publish(const fs::path& input, const process_pdf::ProcessingResult& result,
-                 const std::vector<process_pdf::PageMetrics>& metrics) {
+    void page_finished(const process_pdf::PageResult& result,
+                       const process_pdf::PageMetrics& metrics) override {
+        report_.append(result, metrics);
+    }
+
+    void publish(const fs::path& input, const process_pdf::ProcessingResult& result) {
         const auto count = static_cast<int>(result.size());
         for (auto* stage : {&grayscale_, &fixed_, &adaptive_, &denoised_, &deskew_})
             stage->publish(count);
         geometry_.publish(count);
         ocr_.publish(count);
         final_.publish(count);
-        report_.publish(input, result, metrics);
+        report_.publish(input, result);
     }
 
   private:
+    const process_pdf::TextMode mode_;
     Report report_;
     PageInfo page_{};
     StagePdf grayscale_, fixed_, adaptive_, denoised_, deskew_;
@@ -104,12 +117,16 @@ class TraceWriter final : public PageObserver {
 } // namespace
 
 process_pdf::ProcessingResult trace_pdf(const std::filesystem::path& input,
-                                        std::vector<process_pdf::PageMetrics>* metrics) {
-    TraceWriter writer(claim_directory(input));
+                                        std::vector<process_pdf::PageMetrics>* metrics,
+                                        const process_pdf::TextMode mode,
+                                        process_pdf::Borderless borderless) {
+    process_pdf::detail::validate_options(mode, borderless);
+    TraceWriter writer(claim_directory(input), mode);
     std::vector<process_pdf::PageMetrics> local;
     auto& pages = metrics ? *metrics : local;
-    auto result = process_pdf::detail::process_with_observer(input, writer, &pages);
-    writer.publish(input, result, pages);
+    auto result =
+        process_pdf::detail::process_with_observer(input, writer, &pages, mode, borderless);
+    writer.publish(input, result);
     return result;
 }
 } // namespace parsing::debug

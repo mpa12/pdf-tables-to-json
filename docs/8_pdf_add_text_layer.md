@@ -8,7 +8,8 @@ Choose the OCR path by the output you need:
 |---|---|---|
 | `pdf_add_text_layer` | Outside text and each readable cell, one pass | Source PDF with an invisible text overlay |
 | `recognize_image` | Outside text and each readable cell, one pass | Words in memory |
-| Fast `pdf_extract_tables` via `recognize_cells` | Only cells without usable native words, with selective retries | Tables in memory, then JSON |
+| Fast `pdf_extract_tables` in `auto` mode via `recognize_cells` | Only cells without usable native words, with selective retries | Tables in memory, then JSON |
+| `pdf_extract_tables input.pdf --text-mode native` | No OCR or ink checks. Only mapped PDF words. | Same table format, with empty strings for image-only cells |
 
 [Standalone text-layer export](9_pdf_extract_tables_from_text_layer.md) only reads existing PDF words. It never starts Tesseract.
 
@@ -53,11 +54,11 @@ For a confident layout the rectangle includes available white space, clipped to 
 
 ### Fast cell preparation
 
-[Page processing](../src/pipeline/page_processing.cpp) uses the selected export grid. It clips cell interiors to the page and erases borders on both aligned images **before** checking native words. Fixed geometry uses cleaned grayscale for the ink check. Adaptive geometry uses the cleaned binary page so gray paper does not count as ink.
+In `auto` mode, [page processing](../src/pipeline/page_processing.cpp) uses the selected export grid. It clips cell interiors to the page and erases borders on both aligned images **before** checking native words. Fixed geometry uses cleaned grayscale for the ink check. Adaptive geometry uses the cleaned binary page so gray paper does not count as ink.
 
 For a native reading to pass, each box must contain ink, lie at least 90% inside the cell and overlap previously covered boxes by no more than half its clipped area. Empty or oversized boxes and replacement characters fail. Together the boxes must cover at least 95% of the ink. A detached horizontal mark just left of the text can force OCR even below the 5% missing-ink limit: it could be a minus sign. These checks cannot detect a wrong digit inside a plausible box.
 
-Accepted words bypass OCR. Otherwise the worker clears that cell's words and prepares a writable region of the binary page:
+[Cell coverage](12_quality.md#cell-coverage-c-only) also checks the word strings and looks for smaller boxes hidden under larger ones. Accepted words and confirmed blanks bypass OCR. A table with only these cells needs no column profiles. For other cells the worker clears any rejected words and prepares a writable region of the binary page:
 
 - If it looks blank, `recover_text` checks the aligned grayscale crop. It rejects dark debris and nearly uniform crops. On bright paper it tries a cutoff of 224 when that reveals ink; otherwise it tries a local mean threshold. The ink must have a minimum size, clear the edges and not look like a tall divider. Failed recovery skips the cell. Successful recovery marks it pale, not necessarily readable.
 - For a nonblank adaptive cell, `prepare_text` uses the local mean minus 12. The odd window is based on half the shorter dimension, capped at about one fifth of an inch. The cell is marked pale if its grayscale crop has no pixel below 180. A nonblank fixed cell keeps the cleaned first-pass image.

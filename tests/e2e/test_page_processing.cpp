@@ -1,4 +1,7 @@
 #include "pipeline/pdf_extract_tables.h"
+#include "pipeline/page_processing.h"
+#include "pipeline/grid_selection.h"
+#include "ocr/cell_recognition.h"
 #include "pdf/raster_writer.h"
 #include "support/pdf_fixture.h"
 #include "support/working_directory.h"
@@ -48,9 +51,93 @@ TEST(PageProcessing, RetainedFrameAndRejectedPageProduceAnEmptyArrayInBothModes)
         ASSERT_EQ(measured.size(), 2u);
         EXPECT_TRUE(measured[0].kept);
         EXPECT_FALSE(measured[1].kept);
+        for (const auto& page : pages) {
+            EXPECT_TRUE(page.coverage.empty());
+            EXPECT_EQ(page.detected_cells, 0u);
+            EXPECT_EQ(page.skipped_empty, 0u);
+            EXPECT_EQ(page.ocr_calls, 0u);
+        }
         EXPECT_EQ(serialize(measured), "[]\n");
         EXPECT_EQ(serialize(process_pdf("empty.pdf", workers)), "[]\n");
+        EXPECT_EQ(serialize(process_pdf("empty.pdf", workers, TextMode::native)), "[]\n");
     }
+    const auto invalid = static_cast<TextMode>(-1);
+    std::vector<PageMetrics> pages;
+    EXPECT_THROW((void)process_pdf("empty.pdf", 1, invalid), std::invalid_argument);
+    EXPECT_THROW((void)measure_pdf("empty.pdf", 1, pages, invalid), std::invalid_argument);
+}
+
+TEST(PageProcessing, OneNumberIsEnoughForPageAndTableEvidence) {
+    test_support::WorkingDirectory directory;
+    Surface surface(cairo_pdf_surface_create("number.pdf", 360, 240), cairo_surface_destroy);
+    Context context(cairo_create(surface.get()), cairo_destroy);
+    auto* cr = context.get();
+    cairo_rectangle(cr, 20, 40, 320, 100);
+    cairo_move_to(cr, 180, 40);
+    cairo_line_to(cr, 180, 140);
+    cairo_stroke(cr);
+    cairo_select_font_face(cr, "DejaVu Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+    cairo_set_font_size(cr, 18);
+    cairo_move_to(cr, 45, 98);
+    cairo_show_text(cr, "7");
+    cairo_show_page(cr);
+    cairo_surface_finish(surface.get());
+    parsing::pdf::check_cairo(cairo_surface_status(surface.get()));
+    for (const auto mode : {TextMode::automatic, TextMode::native}) {
+        std::vector<PageMetrics> pages;
+        const auto result = measure_pdf("number.pdf", 1, pages, mode);
+        EXPECT_EQ(serialize(result),
+                  "[\n  {\"page\": 1, \"table\": [\n    [\"7\", \"\"]\n  ]}\n]\n");
+        ASSERT_EQ(pages.size(), 1u);
+        ASSERT_TRUE(pages[0].text_layer);
+        const auto& layer = *pages[0].text_layer;
+        EXPECT_EQ(layer.page.quality(), WordQuality::potentially_usable);
+        EXPECT_EQ(layer.assigned.quality(), WordQuality::potentially_usable);
+        EXPECT_EQ(layer.assigned.usable, 1u);
+        EXPECT_EQ(pages[0].ocr_calls, 0u);
+    }
+}
+
+TEST(PageProcessing, NativeAlignsWordsAndPreservesUnverifiedText) {
+    test_support::WorkingDirectory directory;
+    Surface surface(cairo_pdf_surface_create("rotated.pdf", 360, 240), cairo_surface_destroy);
+    Context context(cairo_create(surface.get()), cairo_destroy);
+    auto* cr = context.get();
+    append_nonexporting_pages(cr);
+    cairo_rotate(cr, 3 * CV_PI / 180);
+    cairo_rectangle(cr, 24, 20, 300, 180);
+    cairo_move_to(cr, 24, 110);
+    cairo_line_to(cr, 324, 110);
+    cairo_stroke(cr);
+    // Without deskewing the box, this word near the left edge maps to row one.
+    cairo_set_font_size(cr, 10);
+    cairo_move_to(cr, 28, 121);
+    cairo_show_text(cr, "B");
+    // Do not discard a word merely because it has no visible ink or contains U+FFFD.
+    cairo_set_source_rgb(cr, 1, 1, 1);
+    cairo_move_to(cr, 46, 65);
+    cairo_show_text(cr, "A\xef\xbf\xbd");
+    cairo_show_page(cr);
+    cairo_surface_finish(surface.get());
+    parsing::pdf::check_cairo(cairo_surface_status(surface.get()));
+
+    std::vector<PageMetrics> pages;
+    const auto result = measure_pdf("rotated.pdf", 2, pages, TextMode::native);
+    EXPECT_EQ(serialize(result),
+              "[\n  {\"page\": 2, \"table\": [\n    [\"A\xef\xbf\xbd\"],\n    [\"B\"]\n  ]}\n]\n");
+    ASSERT_EQ(pages.size(), 3u);
+    EXPECT_EQ(pages[2].native_cells, 2u);
+    EXPECT_EQ(pages[2].replacement_cells, 1u);
+    EXPECT_FALSE(pages[0].text_layer);
+    EXPECT_FALSE(pages[1].text_layer);
+    ASSERT_TRUE(pages[2].text_layer);
+    const auto& layer = *pages[2].text_layer;
+    EXPECT_EQ(layer.page.quality(), WordQuality::suspicious);
+    EXPECT_EQ(layer.assigned.quality(), WordQuality::suspicious);
+    EXPECT_EQ(layer.assigned.replacement, 1u);
+    EXPECT_EQ(layer.assigned.usable, 1u);
+    EXPECT_EQ(pages[2].ocr_calls, 0u);
+    EXPECT_EQ(pages[2].ocr_retries, 0u);
 }
 
 TEST(PageProcessing, PreservesRotatedNativeBoxesAndMixedPageOrderAcrossModesAndWorkers) {
@@ -139,6 +226,86 @@ TEST(PageProcessing, PreservesRotatedNativeBoxesAndMixedPageOrderAcrossModesAndW
     }
 }
 
+TEST(PageProcessing, LightGridAndFallbackPreserveRowsAndRetainedNumbersWithAnObserver) {
+    using namespace parsing;
+    test_support::WorkingDirectory directory;
+    Surface surface(cairo_pdf_surface_create("paths.pdf", 360, 240), cairo_surface_destroy);
+    Context context(cairo_create(surface.get()), cairo_destroy);
+    auto* cr = context.get();
+    append_nonexporting_pages(cr);
+    // Leave room for the line detector's page-relative length cutoff above glyph height.
+    cairo_pdf_surface_set_size(surface.get(), 480, 540);
+    for (double shade : {0., 0.82}) {
+        cairo_set_source_rgb(cr, shade, shade, shade);
+        cairo_rectangle(cr, 20, 40, 320, 100);
+        cairo_move_to(cr, 180, 40);
+        cairo_line_to(cr, 180, 140);
+        cairo_stroke(cr);
+        cairo_set_source_rgb(cr, 0, 0, 0);
+        cairo_set_font_size(cr, 10);
+        cairo_move_to(cr, 45, 98);
+        cairo_show_text(cr, "0012");
+        cairo_show_page(cr);
+    }
+    cairo_surface_finish(surface.get());
+    pdf::check_cairo(cairo_surface_status(surface.get()));
+    constexpr auto expected = R"([
+  {"page": 2, "table": [
+    ["0012", ""]
+  ]},
+  {"page": 3, "table": [
+    ["0012", ""]
+  ]}
+]
+)";
+    struct Observer final : debug::PageObserver {
+        int selections = 0;
+        void grid_selected(int index, const cv::Mat& gray, const debug::GridTrace& trace,
+                           const detail::GridSelection& selection) override {
+            EXPECT_EQ(index, selections++);
+            EXPECT_EQ(selection.decision.lightweight, index == 2);
+            if (index == 2) {
+                EXPECT_EQ(trace.aligned.data, gray.data);
+                EXPECT_EQ(trace.fixed.binary.data, selection.binary.data);
+                EXPECT_FALSE(trace.adaptive);
+                EXPECT_EQ(std::count(trace.fixed.confidence.begin(), trace.fixed.confidence.end(),
+                                     tables_to_json::Confidence::strong),
+                          1);
+            }
+            if (index == 3) {
+                ASSERT_TRUE(trace.adaptive);
+                EXPECT_TRUE(selection.adaptive);
+                EXPECT_EQ(trace.adaptive->deskew.data, selection.binary.data);
+            }
+        }
+        void borders_ready(const cv::Mat&, const cv::Mat&) override {}
+        void cells_read(const cv::Mat&, const tables_to_json::Grid&,
+                        const debug::CellTraces&) override {}
+    };
+    for (auto mode : {TextMode::automatic, TextMode::native}) {
+        EXPECT_EQ(serialize(process_pdf::process_pdf("paths.pdf", 2, mode)), expected);
+        detail::DocumentReader reader("paths.pdf");
+        text_layer_pdf::WorkerOcr worker;
+        Observer observer;
+        ProcessingResult observed, control;
+        for (int i = 0; i < reader.page_count(); ++i) {
+            PageMetrics page;
+            observed.push_back(detail::process_page(reader, i, worker, &page, &observer, mode,
+                                                    detail::GridPolicy::try_light));
+            control.push_back(detail::process_page(reader, i, worker, nullptr, nullptr, mode,
+                                                   detail::GridPolicy::full));
+            EXPECT_EQ(page.grid_decision.lightweight, i == 2) << page.grid_decision.fallback;
+            EXPECT_EQ(page.grid_decision.fallback.empty(), i == 2);
+            EXPECT_EQ(page.native_cells, i >= 2 ? 1u : 0u);
+            EXPECT_EQ(page.ocr_calls, 0u);
+            EXPECT_EQ(observed.back().kept, control.back().kept);
+        }
+        EXPECT_EQ(observer.selections, 4);
+        EXPECT_EQ(serialize(observed), expected);
+        EXPECT_EQ(serialize(control), expected);
+    }
+}
+
 TEST(PageProcessing, StrongFixedRowWinsTieAgainstTwoAdaptiveRows) {
     test_support::WorkingDirectory directory;
     Surface surface(cairo_pdf_surface_create("rows.pdf", 192, 115.2), cairo_surface_destroy);
@@ -160,6 +327,11 @@ TEST(PageProcessing, StrongFixedRowWinsTieAgainstTwoAdaptiveRows) {
     ASSERT_EQ(pages[0].components.size(), 1u);
     EXPECT_EQ(pages[0].components.front().confidence, parsing::tables_to_json::Confidence::strong);
     EXPECT_EQ(measured.at(0).tables, (std::vector<parsing::tables_to_json::Table>{{{"", ""}}}));
+    EXPECT_EQ(pages[0].coverage.at(0).count(Coverage::confirmed_empty), 2u);
+    EXPECT_EQ(pages[0].skipped_empty, 2u);
+    EXPECT_EQ(pages[0].native_cells, 0u);
+    EXPECT_EQ(pages[0].ocr_calls, 0u);
+    EXPECT_EQ(pages[0].ocr_retries, 0u);
 }
 
 TEST(PageProcessing, PropagatesWorkerRenderFailureWithoutPublishingAPartialResult) {

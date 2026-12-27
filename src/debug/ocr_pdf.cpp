@@ -60,7 +60,7 @@ OcrPdf::OcrPdf(const std::filesystem::path& run)
 void OcrPdf::skipped(cv::Size size, const std::string& status) {
     for (auto* stage :
          {&removed_, &cleaned_, &source_, &regions_, &first_, &confidence_, &retries_})
-        stage->skipped(size, status + " - skipped: no cells");
+        stage->skipped(size, status);
 }
 
 void OcrPdf::borders(const cv::Mat& aligned, const cv::Mat& erase, const std::string& status) {

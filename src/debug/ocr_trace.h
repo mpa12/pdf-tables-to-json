@@ -1,5 +1,6 @@
 #pragma once
 #include "ocr/cell_quality.h"
+#include "pipeline/pdf_extract_tables.h"
 #include <optional>
 #include <string>
 #include <vector>
@@ -9,6 +10,8 @@ enum class RetryReason { none, doubtful, column };
 enum class Outcome {
     outside,
     native,
+    no_mapped_words,
+    confirmed_empty,
     recovery_failed,
     empty_layout,
     no_words,
@@ -43,7 +46,9 @@ struct CellTrace {
     Outcome outcome = Outcome::outside;
     bool native_rejected = false;
     std::string native_rejection_reason;
+    size_t mapped_words = 0;
     std::string native_text;
+    std::optional<process_pdf::CellCoverage> coverage; // Not evaluated in native mode.
     bool recovered = false; // Successful recover_text, not the adaptive confidence gate.
     bool pale = false;
     std::vector<Attempt> attempts;

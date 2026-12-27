@@ -1,4 +1,5 @@
 #include "compare.h"
+#include "office_fixture.h"
 #include "report.h"
 #include "io/cli_integer.h"
 #include <chrono>
@@ -28,6 +29,10 @@ Json measure(const char* path, size_t workers) {
 int main(int argc, char** argv) {
     try {
         const std::string mode = argc > 1 ? argv[1] : "";
+        if (mode == "office-fixture" && argc == 3) {
+            quality::write_office_fixture(argv[2]);
+            return 0;
+        }
         Json report;
         if (mode == "measure" && (argc == 3 || argc == 4)) {
             report = measure(argv[2], argc == 4 ? parsing::cli::parse_unsigned_decimal<size_t>(
@@ -37,7 +42,8 @@ int main(int argc, char** argv) {
             report = quality::compare(load(argv[2]), load(argv[3]));
             report["referenceKind"] = mode;
         } else {
-            std::cerr << "Usage: table_quality measure input.pdf [workers]\n"
+            std::cerr << "Usage: table_quality office-fixture new-directory\n"
+                         "       table_quality measure input.pdf [workers]\n"
                          "       table_quality baseline|ground-truth reference.json actual.json\n";
             return 2;
         }

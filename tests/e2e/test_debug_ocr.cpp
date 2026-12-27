@@ -7,7 +7,10 @@
 #include "support/working_directory.h"
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <fstream>
 #include <map>
+#include <nlohmann/json.hpp>
+#include <sstream>
 #include <opencv2/imgproc.hpp>
 
 namespace {
@@ -41,8 +44,8 @@ void make_document() {
             // Native text only covers part of the ink in this cell.
             cairo_move_to(cr, 209, 70);
             cairo_show_text(cr, "12");
-            cairo_move_to(cr, 234, 70);
-            cairo_text_path(cr, "345");
+            // Continue at the current pen position with an explicit thousands separator.
+            cairo_text_path(cr, " 345");
             cairo_fill(cr);
         }
         cairo_show_page(cr);
@@ -76,16 +79,31 @@ TEST(DebugOcr, RecordsRealSourcesAndAttemptsWithoutStartingOcrForNativeCells) {
     EXPECT_FALSE(worker.initialized());
     ASSERT_EQ(capture.readings.size(), 4u);
     EXPECT_EQ(capture.readings.at("R1C1").native_text, "Итого:\n001,2");
-    EXPECT_EQ(capture.readings.at("R2C2").outcome, debug::Outcome::recovery_failed);
+    EXPECT_EQ(native.tables.at(0), (tables_to_json::Table{{"Итого:\n001,2", ""}, {"", ""}}));
+    EXPECT_EQ(capture.readings.at("R1C1").outcome, debug::Outcome::native);
+    for (auto id : {"R1C2", "R2C1", "R2C2"}) {
+        EXPECT_EQ(capture.readings.at(id).outcome, debug::Outcome::confirmed_empty);
+        EXPECT_TRUE(capture.readings.at(id).attempts.empty());
+    }
     process_pdf::PageMetrics metrics;
     const auto mixed = process_pdf::detail::process_page(reader, 2, worker, &metrics, &capture);
     ASSERT_TRUE(mixed.kept);
     EXPECT_TRUE(worker.initialized());
     const auto& partial = capture.readings.at("R1C2");
     const auto& outline = capture.readings.at("R2C2");
+    EXPECT_EQ(mixed.tables.at(0),
+              (tables_to_json::Table{{"Итого:\n001,2", "12 345"}, {"", "12345"}}));
+    EXPECT_EQ(capture.readings.at("R1C1").outcome, debug::Outcome::native);
+    EXPECT_EQ(capture.readings.at("R2C1").outcome, debug::Outcome::confirmed_empty);
+    EXPECT_TRUE(capture.readings.at("R1C1").attempts.empty());
+    EXPECT_TRUE(capture.readings.at("R2C1").attempts.empty());
+    EXPECT_EQ(partial.native_text, "12");
     EXPECT_TRUE(partial.native_rejected);
-    EXPECT_FALSE(partial.native_rejection_reason.empty());
+    EXPECT_EQ(partial.native_rejection_reason, "uncoveredInk");
+    EXPECT_EQ(partial.outcome, debug::Outcome::accepted);
+    ASSERT_FALSE(partial.attempts.empty());
     EXPECT_FALSE(outline.native_rejected);
+    EXPECT_EQ(metrics.ocr_calls - metrics.ocr_retries, 2u);
     EXPECT_EQ(metrics.ocr_calls, partial.attempts.size() + outline.attempts.size());
     ASSERT_TRUE(outline.chosen);
     ASSERT_LT(*outline.chosen, outline.attempts.size());
@@ -98,6 +116,87 @@ TEST(DebugOcr, RecordsRealSourcesAndAttemptsWithoutStartingOcrForNativeCells) {
     ASSERT_FALSE(first.words.empty());
     EXPECT_TRUE(first.crop.contains(first.words.front().box.tl()));
     EXPECT_TRUE(first.confidence());
+}
+
+void draw_hidden_word(const char* hidden, bool outlined_digits) {
+    pdf::Surface surface(cairo_pdf_surface_create("hidden.pdf", 360, 160), cairo_surface_destroy);
+    pdf::Context context(cairo_create(surface.get()), cairo_destroy);
+    auto* cr = context.get();
+    cairo_set_line_width(cr, 1);
+    cairo_rectangle(cr, 20, 30, 320, 100);
+    cairo_move_to(cr, 180, 30);
+    cairo_line_to(cr, 180, 130);
+    cairo_stroke(cr);
+    cairo_select_font_face(cr, "DejaVu Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+    cairo_set_font_size(cr, 22);
+    cairo_move_to(cr, 186, 88);
+    cairo_show_text(cr, "0012");
+    cairo_set_source_rgb(cr, 1, 1, 1);
+    cairo_set_font_size(cr, 9);
+    cairo_move_to(cr, 50, 80);
+    cairo_show_text(cr, hidden);
+    cairo_set_source_rgb(cr, 0, 0, 0);
+    cairo_set_font_size(cr, 22);
+    cairo_move_to(cr, 44, 88);
+    if (outlined_digits) {
+        cairo_text_path(cr, "12345");
+        cairo_fill(cr);
+    } else {
+        cairo_show_text(cr, "12345");
+    }
+    cairo_show_page(cr);
+    cairo_surface_finish(surface.get());
+    pdf::check_cairo(cairo_surface_status(surface.get()));
+}
+
+TEST(DebugOcr, ReplacesOverlappingWordsOnlyInTheirOwnCell) {
+    test_support::WorkingDirectory directory;
+    // The white X is selectable but hidden under the visible number. Its small
+    // box contains digit ink and covers less than half the larger word box.
+    draw_hidden_word("X", false);
+    process_pdf::detail::DocumentReader reader("hidden.pdf");
+    text_layer_pdf::WorkerOcr worker;
+    const auto native = process_pdf::detail::process_page(reader, 0, worker, nullptr, nullptr,
+                                                          process_pdf::TextMode::native);
+    EXPECT_FALSE(worker.initialized());
+    EXPECT_EQ(native.tables.at(0), (tables_to_json::Table{{"12345 X", "0012"}}));
+    Capture capture;
+    process_pdf::PageMetrics metrics;
+    const auto result = process_pdf::detail::process_page(reader, 0, worker, &metrics, &capture);
+    EXPECT_EQ(result.tables.at(0), (tables_to_json::Table{{"12345", "0012"}}));
+    EXPECT_EQ(metrics.native_cells, 1u);
+    EXPECT_EQ(metrics.ocr_calls - metrics.ocr_retries, 1u);
+    const auto& replaced = capture.readings.at("R1C1");
+    EXPECT_EQ(replaced.native_rejection_reason, "overlappingWords");
+    EXPECT_EQ(replaced.outcome, debug::Outcome::accepted);
+    EXPECT_EQ(replaced.attempts.size(), metrics.ocr_calls);
+    EXPECT_EQ(capture.readings.at("R1C2").outcome, debug::Outcome::native);
+    EXPECT_TRUE(capture.readings.at("R1C2").attempts.empty());
+}
+
+TEST(DebugOcr, ReadsVisibleDigitsInsteadOfTheReplacementCharacterOnlyInAutomaticMode) {
+    test_support::WorkingDirectory directory;
+    // The only mapped word in the first cell is U+FFFD. The digits are paths.
+    draw_hidden_word("\xef\xbf\xbd", true);
+    process_pdf::detail::DocumentReader reader("hidden.pdf");
+    text_layer_pdf::WorkerOcr worker;
+    process_pdf::PageMetrics native, automatic;
+    const auto mapped = process_pdf::detail::process_page(reader, 0, worker, &native, nullptr,
+                                                          process_pdf::TextMode::native);
+    EXPECT_EQ(mapped.tables.at(0), (tables_to_json::Table{{"\xef\xbf\xbd", "0012"}}));
+    EXPECT_EQ(native.replacement_cells, 1u);
+    EXPECT_EQ(native.ocr_calls, 0u);
+    EXPECT_FALSE(worker.initialized());
+
+    Capture capture;
+    const auto visible = process_pdf::detail::process_page(reader, 0, worker, &automatic, &capture);
+    EXPECT_EQ(visible.tables.at(0), (tables_to_json::Table{{"12345", "0012"}}));
+    EXPECT_EQ(automatic.ocr_calls - automatic.ocr_retries, 1u);
+    EXPECT_EQ(automatic.native_cells, 1u);
+    const auto& replaced = capture.readings.at("R1C1");
+    EXPECT_EQ(replaced.native_rejection_reason, "replacementCharacter");
+    EXPECT_EQ(replaced.outcome, debug::Outcome::accepted);
+    EXPECT_TRUE(capture.readings.at("R1C2").attempts.empty());
 }
 
 TEST(DebugOcr, RetryHistoryPreservesRejectedFirstCropAndUndoesZoomAndPaddingOnce) {
@@ -120,11 +219,23 @@ TEST(DebugOcr, RetryHistoryPreservesRejectedFirstCropAndUndoesZoomAndPaddingOnce
                     .empty());
     ASSERT_EQ(rejected.attempts.size(), 1u);
     EXPECT_EQ(rejected.outcome, debug::Outcome::rejected);
+    EXPECT_EQ(stats.calls, 1u);
+    EXPECT_EQ(stats.accepted_cells, 0u);
     EXPECT_TRUE(rejected.attempts.front().below_confidence);
     cv::Rect crop;
-    const auto words = recognize_cells(
-        degraded, gray, {{cell, true, &crop, nullptr, 0, &recovered}}, engine, dpi, stats);
+    // The failed layout before this request must not shift the retry's destination.
+    std::vector<tables_to_json::Word> blank, words;
+    const auto unassigned =
+        recognize_cells(degraded, gray,
+                        {{{0, 0, 80, 40}, false, nullptr, nullptr, 0, nullptr, &blank},
+                         {cell, true, &crop, nullptr, 0, &recovered, &words}},
+                        engine, dpi, stats);
+    EXPECT_TRUE(unassigned.empty());
+    EXPECT_TRUE(blank.empty());
     ASSERT_EQ(words.size(), 1u);
+    EXPECT_EQ(words.front().text, "12345");
+    EXPECT_EQ(stats.recognized_pale_cells, 1u);
+    EXPECT_EQ(stats.accepted_cells, 1u);
     ASSERT_EQ(recovered.attempts.size(), 3u);
     EXPECT_EQ(recovered.attempts.size(), stats.calls);
     EXPECT_EQ(recovered.attempts[0].crop, cell);
@@ -142,6 +253,58 @@ TEST(DebugOcr, RetryHistoryPreservesRejectedFirstCropAndUndoesZoomAndPaddingOnce
     EXPECT_NEAR(winner.words[0].box.x, ink.x, 3);
     EXPECT_NEAR(winner.words[0].box.y, ink.y, 3);
     EXPECT_EQ(engine.GetPageSegMode(), tesseract::PSM_SPARSE_TEXT);
+}
+
+TEST(DebugOcr, NativeTraceKeepsPartialWordsAndMarksOcrStagesSkipped) {
+    test_support::WorkingDirectory directory;
+    make_document();
+    std::vector<process_pdf::PageMetrics> pages;
+    const auto result = debug::trace_pdf("read.pdf", &pages, process_pdf::TextMode::native);
+    ASSERT_EQ(pages.size(), 3u);
+    EXPECT_EQ(pages[2].native_cells, 2u);
+    EXPECT_EQ(pages[2].no_mapped_words, 2u);
+    EXPECT_EQ(pages[2].ocr_calls, 0u);
+    EXPECT_EQ(pages[2].ocr_retries, 0u);
+    const fs::path run = "output/debug/read";
+    const auto report = nlohmann::json::parse(std::ifstream(run / "report.json"));
+    EXPECT_EQ(report.at("nativeCells"), 3);
+    EXPECT_EQ(report.at("noMappedWords"), 5);
+    EXPECT_EQ(report.at("skippedEmpty"), 0);
+    EXPECT_EQ(report.at("pages").at(0).at("textMode"), "native");
+    const auto& last = report.at("pages").at(2);
+    EXPECT_EQ(last.at("textMode"), "native");
+    EXPECT_EQ(last.at("textSource"), "native");
+    EXPECT_EQ(last.at("mappedWords"), 3);
+    EXPECT_EQ(last.at("coverage"), nullptr);
+    EXPECT_EQ(report.at("skippedCells"), 5);
+    EXPECT_EQ(report.at("ocrCalls"), 0);
+    const auto& cells = report.at("pages").at(2).at("tables").at(0).at("cells");
+    ASSERT_EQ(cells.size(), 4u);
+    for (const auto& cell : cells) {
+        EXPECT_TRUE(cell.at("attempts").empty());
+        EXPECT_EQ(cell.at("nativeRejected"), false);
+        EXPECT_EQ(cell.at("coverage"), nullptr);
+        EXPECT_EQ(cell.at("coverageReason"), nullptr);
+        if (cell.at("row") == 1)
+            EXPECT_EQ(cell.at("nativeText"), cell.at("finalText"));
+        else
+            EXPECT_EQ(cell.at("nativeText"), nullptr);
+        EXPECT_EQ(cell.at("outcome"), cell.at("row") == 1 ? "native" : "noMappedWords");
+    }
+    EXPECT_EQ(result.at(2).tables.at(0),
+              (tables_to_json::Table{{"Итого:\n001,2", "12"}, {"", ""}}));
+    std::ostringstream out;
+    process_pdf::write_result(
+        out, process_pdf::process_pdf("read.pdf", 1, process_pdf::TextMode::native));
+    std::ifstream saved(run / "20_result.json");
+    EXPECT_EQ(std::string(std::istreambuf_iterator<char>(saved), {}), out.str());
+    for (const auto* file : {"12_removed_borders.pdf", "13_cleaned.pdf", "18_ocr_retries.pdf"}) {
+        const auto doc = pdf::open_document(run / file);
+        ASSERT_EQ(doc->pages(), 3);
+        auto page = pdf::load_page(*doc, 2);
+        const auto text = page->text().to_utf8();
+        EXPECT_THAT(std::string(text.begin(), text.end()), HasSubstr("skipped: native"));
+    }
 }
 
 TEST(DebugOcr, WritesAlignedPagesInOrderWithUnchangedValuesAndCallCounts) {
@@ -163,6 +326,26 @@ TEST(DebugOcr, WritesAlignedPagesInOrderWithUnchangedValuesAndCallCounts) {
     EXPECT_EQ(traced[1].ocr_calls, 0u);
     EXPECT_EQ(traced[2].ocr_calls - traced[2].ocr_retries, 2u);
     const fs::path run = "output/debug/read";
+    const auto report = nlohmann::json::parse(std::ifstream(run / "report.json"));
+    const auto& details = report.at("pages");
+    EXPECT_EQ(details[0].at("textSource"), "none");
+    EXPECT_EQ(details[1].at("textSource"), "native");
+    EXPECT_EQ(details[2].at("textSource"), "mixed");
+    EXPECT_EQ(details[2].at("textMode"), "automatic");
+    EXPECT_EQ(details[2].at("acceptedOcrCells"), 2);
+    EXPECT_EQ(details[2].at("coverage").at("incomplete"), 1);
+    const auto& cells = details[2].at("tables").at(0).at("cells");
+    ASSERT_EQ(cells.size(), 4u);
+    EXPECT_EQ(cells[0].at("mappedWords"), 2);
+    EXPECT_EQ(cells[1].at("nativeText"), "12");
+    EXPECT_EQ(cells[1].at("coverage"), "incomplete");
+    EXPECT_EQ(cells[1].at("coverageReason"), "uncoveredInk");
+    EXPECT_EQ(cells[1].at("finalText"), "12 345");
+    EXPECT_EQ(cells[2].at("coverage"), "confirmedEmpty");
+    EXPECT_EQ(cells[2].at("coverageReason"), "blankInterior");
+    EXPECT_EQ(cells[3].at("nativeText"), nullptr);
+    EXPECT_EQ(cells[3].at("coverageReason"), "inkWithoutWords");
+    EXPECT_EQ(cells[1].at("attempts").size() + cells[3].at("attempts").size(), traced[2].ocr_calls);
     for (const std::string file :
          {"12_removed_borders.pdf", "13_cleaned.pdf", "14_text_source.pdf", "15_ocr_regions.pdf",
           "16_ocr_result.pdf", "17_ocr_confidence.pdf", "18_ocr_retries.pdf"}) {

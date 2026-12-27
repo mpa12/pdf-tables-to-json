@@ -111,13 +111,17 @@ Json execute(const Json& request, const std::string& op) {
     const Json options = request.value("options", Json::object());
     require(options.is_object(), "options must be an object.");
     std::set<std::string> allowed;
-    if (op == "pdf_extract_tables") allowed = {"workers"};
+    if (op == "pdf_extract_tables") allowed = {"workers", "textMode"};
     if (op == "pdf_enhance_contrast") allowed = {"threshold"};
     if (op == "pdf_denoise") allowed = {"maxArea", "threshold"};
     if (op == "pdf_add_text_layer") allowed = {"languages"};
     for (const auto& item : options.items()) {
         require(allowed.count(item.key()), "Unknown option for " + op + ": " + item.key());
-        if (item.key() == "languages") {
+        if (item.key() == "textMode") {
+            require(item.value().is_string() &&
+                        (item.value() == "auto" || item.value() == "native"),
+                    "textMode must be the string auto or native.");
+        } else if (item.key() == "languages") {
             require(item.value().is_string(), "languages must be a string.");
             require(std::regex_match(item.value().get<std::string>(),
                                      std::regex("[A-Za-z0-9_]+(\\+[A-Za-z0-9_]+)*")),
@@ -150,8 +154,13 @@ Json execute(const Json& request, const std::string& op) {
     std::vector<std::string> arguments;
     if (op == "pdf_extract_tables_debug") arguments.emplace_back("--legacy");
     arguments.push_back(staged.string());
-    if (op == "pdf_extract_tables")
+    if (op == "pdf_extract_tables") {
         arguments.push_back(std::to_string(options.value("workers", 2)));
+        if (options.contains("textMode")) {
+            arguments.emplace_back("--text-mode");
+            arguments.push_back(options.at("textMode").get<std::string>());
+        }
+    }
     if (op == "pdf_enhance_contrast")
         arguments.push_back(std::to_string(options.value("threshold", 180)));
     if (op == "pdf_denoise") {

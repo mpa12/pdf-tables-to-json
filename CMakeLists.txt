@@ -65,7 +65,8 @@ add_tool(pdf_extract_tables_debug process_pdf_debug pipeline src/debug/trace_pdf
     src/debug/ocr_pdf.cpp src/debug/ocr_labels.cpp src/debug/report.cpp src/debug/final_pdf.cpp)
 target_link_libraries(process_pdf_debug_core PUBLIC process_pdf_core PRIVATE raster_writer)
 add_tool(pdf_extract_tables process_pdf pipeline src/pipeline/page_processing.cpp
-    src/pipeline/grid_selection.cpp src/image/binarization.cpp)
+    src/pipeline/grid_selection.cpp src/pipeline/text_layer_analysis.cpp src/pipeline/cell_coverage.cpp
+    src/image/binarization.cpp src/debug/metrics.cpp src/tables/borderless.cpp)
 target_compile_definitions(pdf_extract_tables PRIVATE PDF_TOOLS_VERSION="${PROJECT_VERSION}")
 target_link_libraries(process_pdf_core PUBLIC contrast_pdf_core denoise_pdf_core rotate_pdf_core
     detect_tables_pdf_core cell_recognition tables_to_json_core nlohmann_json::nlohmann_json Threads::Threads PRIVATE pdf_render)

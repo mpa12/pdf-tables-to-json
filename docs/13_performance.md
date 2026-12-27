@@ -80,6 +80,46 @@ docker run --rm --network none -u "$(id -u):$(id -g)" -v "$run:/runs:ro" "$after
 
 If bytes differ, save the comparator report for each differing pair and inspect the arrays, diagnostics and stderr before attributing a speed change to an optimization. Compare medians at the **same** worker count: `100 * (after / before - 1)` is the percentage change for a positive baseline. A negative value means less time or memory. Compare one-worker time to N-worker time **within** a version for speedup. Identical predictions show stability on that input, not accuracy or a general performance guarantee.
 
+## Release comparison with the office baseline
+
+The baseline was `3e9769f` with the original office fixtures. This comparison includes all raster pipeline changes since then, not just grid selection. Both Release images ran the same bytes with the pinned models, 300 DPI, `OMP_THREAD_LIMIT=1`, eight logical CPUs and a 6 GiB limit on a shared Core i5-11300H host. The images took turns running first. These are medians of five ordinary CLI runs per image after one warm-up, with two requested workers. A single page uses one worker.
+
+| Input | Wall seconds, baseline → release | Peak MiB, baseline → release | Native cells | OCR calls (retries included) | Release fallbacks / source pages |
+|---|---:|---:|---:|---:|---:|
+| Clean digital grids | 1.728 → 0.961 | 518.0 → 517.6 | 364 | 0 | 0/4 |
+| Shaded digital page | 0.268 → 0.267 | 117.2 → 117.1 | 8 | 0 | 1/1 |
+| Mixed office fixture | 1.582 → 1.582 | 219.8 → 219.7 | 11 | 15 | 5/5 |
+| Local Word sample | 4.043 → 4.066 | 571.0 → 571.2 | 461 | 4 (2 retries) | 4/4 |
+| Local scan | 3.317 → 3.296 | 267.8 → 267.9 | 0 | 111 (7 retries) | 1/1 |
+| Text without tables | 0.238 → 0.239 | 116.9 → 116.8 | 0 | 0 | 1/1 |
+| Borderless table | 0.243 → 0.241 | 116.8 → 117.0 | 0 | 0 | 1/1 |
+| Two-table variations | 3.704 → 3.210 | 506.6 → 505.1 | 37 | 3 | 6/10 |
+| Partial text and outlined sign | 0.389 → 0.371 | 169.0 → 158.2 | 2 | 5 (2 retries) | 3/4 |
+| Hidden letter over 25 positions | 1.147 → 1.190 | 170.0 → 170.0 | 34 → 27 | 16 → 23 | 25/25 |
+
+The baseline always used full selection. Counts come from separate measurements. A single count means both builds agreed. The shaded and text-only pages also appear in the mixed fixture. All 168 outputs were stable within each build across repeats and worker counts. Only the hidden-letter example changed between builds: seven more OCR calls corrected seven cells at a cost of 3.8% more time. See the [quality checks](12_quality.md#release-checks).
+
+Before the final check, the partial-text example took 7% longer than the baseline in two runs of the protocol. On short pages a letter can be tall enough to pass the line detector's length cutoff. The [early fallback](9_pdf_extract_tables_from_text_layer.md#fast-grid-selection) now skips the extra detection pass in that case. The slowdown did not recur in the final paired comparison above.
+
+**Keep the light selector enabled.** Clean grids took 44.4% less time with two workers, 47.3% less with one and 40.9% less with four. The two-table variations took 13.3% less time with two workers. No structural regression was found. The mixed fixture needed full selection throughout: its median changed by −0.6% with one worker and +2.0% with four. Neither that fixture nor the local Word and scan samples show a clear speed gain.
+
+## Light grid comparison
+
+These local Release measurements compare the [light grid check](9_pdf_extract_tables_from_text_layer.md#fast-grid-selection) with full selection, using the same text policy. Each entry is the median of five ordinary CLI runs after a warm-up, with two requested workers, 300 DPI, `OMP_THREAD_LIMIT=1`, eight logical CPUs and a 6 GiB limit. One-page inputs use only one worker. A separate `table_quality measure` run counted full selections, including early disqualifications and rejected pages.
+
+| Input | Full selections with the check | Wall seconds, before → after | Peak MiB, before → after |
+|---|---:|---:|---:|
+| Clean synthetic digital pages | 0/4 | 1.816 → 1.026 | 517.6 → 517.6 |
+| Shaded digital page | 1/1 | 0.279 → 0.272 | 117.2 → 117.2 |
+| Local Word sample | 4/4 | 4.405 → 4.347 | 571.3 → 571.1 |
+| Local scan | 1/1 | 3.531 → 3.533 | 268.1 → 268.2 |
+| Mixed office fixture | 5/5 | 1.677 → 1.697 | 219.8 → 219.6 |
+| Text without tables | 1/1 | 0.251 → 0.257 | 116.8 → 117.0 |
+
+The clean synthetic PDF had four pages of 20 rows by five columns, with black rules, small native labels and blank cells. All 400 cells matched the drawing labels. Its time fell by 46% with one worker, 43% with two and 37% with four. The shaded digital page and text-only page are also part of the mixed fixture, not independent samples. Small changes on pages that went through full selection are not evidence of a speedup. The Word and scan samples have no independent transcription.
+
+A second comparison joined the clean pages, Word sample, scan and mixed fixture in that order. The builds alternated first place in each pair of runs. With two workers, four of 14 pages took the light path. Median wall time fell from 8.879 s to 8.094 s (8.8%); the five measured runs ranged from 8.801 to 9.008 s before and 7.945 to 8.320 s after. Median peak RSS rose from 584.3 to 585.1 MiB. All 12 outputs, including warm-ups, were byte-identical (20 tables, 1,051 cells). This supports enabling the check by default for the narrow set of pages that pass it. The gain depends on the share of clean grids. The comparison does not show faster extraction on the local Word or scan sample alone.
+
 ## Historical measurements
 
 The measurements below are from an earlier experiment, **not** a rerun of the procedure above and not results for the current refactoring.

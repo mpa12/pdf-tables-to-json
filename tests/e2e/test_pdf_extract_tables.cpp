@@ -1,5 +1,6 @@
 #include "pipeline/pdf_extract_tables.h"
 #include "pdf/raster_writer.h"
+#include "support/pdf_fixture.h"
 #include "support/working_directory.h"
 #include <gtest/gtest.h>
 #include <opencv2/imgproc.hpp>
@@ -103,34 +104,87 @@ TEST(ProcessPdf, PreservesFilteredPageOrderWithSerialAndParallelWorkers) {
 
 TEST(ProcessPdf, CombinesNativeAndPaleOutlinedTextWithoutOutsideWords) {
     test_support::WorkingDirectory directory;
-    const std::unique_ptr<cairo_surface_t, decltype(&cairo_surface_destroy)> pdf(
-        cairo_pdf_surface_create("mixed.pdf", 500, 220), cairo_surface_destroy);
-    const std::unique_ptr<cairo_t, decltype(&cairo_destroy)> context(cairo_create(pdf.get()),
-                                                                     cairo_destroy);
-    auto* cr = context.get();
-    cairo_set_line_width(cr, 1);
-    cairo_rectangle(cr, 20, 70, 450, 100);
-    for (int x : {170, 320}) {
-        cairo_move_to(cr, x, 70);
-        cairo_line_to(cr, x, 170);
-    }
-    cairo_stroke(cr);
-    cairo_select_font_face(cr, "DejaVu Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
-    cairo_set_font_size(cr, 22);
-    cairo_move_to(cr, 45, 40);
-    cairo_show_text(cr, "OUTSIDE");
-    cairo_move_to(cr, 45, 125);
-    cairo_show_text(cr, "001-O0");
-    // Outlines have no PDF text, and this shade is lighter than the grid threshold.
-    cairo_set_source_rgb(cr, 0.78, 0.78, 0.78);
-    cairo_move_to(cr, 195, 125);
-    cairo_text_path(cr, "12345");
-    cairo_fill(cr);
-    cairo_show_page(cr);
-    cairo_surface_finish(pdf.get());
-    ASSERT_EQ(cairo_surface_status(pdf.get()), CAIRO_STATUS_SUCCESS);
+    ASSERT_NO_THROW(test_support::create_mixed_text_fixture("mixed.pdf"));
     EXPECT_EQ(capture_json("mixed.pdf"),
               Json::parse(R"([{"page":1,"table":[["001-O0","12345",""]]}])"));
+}
+
+TEST(ProcessPdf, AssessesStyledMergedCellsAndAnIndependentRasterTableBeforeOcr) {
+    test_support::WorkingDirectory directory;
+    parsing::pdf::Surface pdf(cairo_pdf_surface_create("styles.pdf", 400, 320),
+                              cairo_surface_destroy);
+    parsing::pdf::Context context(cairo_create(pdf.get()), cairo_destroy);
+    auto* cr = context.get();
+    cairo_set_source_rgb(cr, 0.92, 0.92, 0.92);
+    cairo_rectangle(cr, 20, 20, 360, 60);
+    cairo_fill(cr);
+    cairo_set_source_rgb(cr, 0, 0, 0);
+    cairo_set_line_width(cr, 1);
+    cairo_rectangle(cr, 20, 20, 360, 120);
+    cairo_move_to(cr, 20, 80);
+    cairo_line_to(cr, 380, 80);
+    cairo_move_to(cr, 200, 80);
+    cairo_line_to(cr, 200, 140);
+    cairo_stroke(cr);
+    cairo_select_font_face(cr, "DejaVu Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+    cairo_set_font_size(cr, 18);
+    cairo_move_to(cr, 45, 59);
+    cairo_show_text(cr, "SUM");
+    cairo_rectangle(cr, 45, 61, 48, 1); // Underline inside the text box.
+    cairo_fill(cr);
+    cairo_move_to(cr, 45, 120);
+    cairo_show_text(cr, "m");
+    cairo_set_font_size(cr, 11);
+    cairo_move_to(cr, 67, 113);
+    cairo_show_text(cr, "2");
+
+    parsing::pdf::Surface image(cairo_image_surface_create(CAIRO_FORMAT_RGB24, 1600, 480),
+                                cairo_surface_destroy);
+    parsing::pdf::Context raster(cairo_create(image.get()), cairo_destroy);
+    auto* scan = raster.get();
+    cairo_scale(scan, 4, 4);
+    cairo_set_source_rgb(scan, 1, 1, 1);
+    cairo_paint(scan);
+    cairo_set_source_rgb(scan, 0, 0, 0);
+    cairo_set_line_width(scan, 1);
+    cairo_rectangle(scan, 20, 10, 360, 100);
+    cairo_move_to(scan, 200, 10);
+    cairo_line_to(scan, 200, 110);
+    cairo_stroke(scan);
+    cairo_set_font_size(scan, 22);
+    cairo_move_to(scan, 45, 70);
+    cairo_show_text(scan, "12345");
+    cairo_translate(cr, 0, 180);
+    cairo_scale(cr, 0.25, 0.25);
+    cairo_set_source_surface(cr, image.get(), 0, 0);
+    cairo_paint(cr);
+    cairo_show_page(cr);
+    cairo_surface_finish(pdf.get());
+    parsing::pdf::check_cairo(cairo_surface_status(pdf.get()));
+
+    std::vector<PageMetrics> pages;
+    const auto result = measure_pdf("styles.pdf", 1, pages);
+    const auto& tables = result.at(0).tables;
+    ASSERT_EQ(tables.size(), 2u);
+    EXPECT_EQ(tables[0], (parsing::tables_to_json::Table{{"SUM"}, {"m 2", ""}}));
+    EXPECT_EQ(tables[1], (parsing::tables_to_json::Table{{"12345", ""}}));
+    const auto& page = pages.at(0);
+    ASSERT_EQ(page.coverage.size(), 2u);
+    for (const auto& table : page.coverage) {
+        EXPECT_EQ(table.count(Coverage::confirmed_empty), 1u);
+        if (table.cells.size() == 3) {
+            EXPECT_EQ(table.count(Coverage::reliable_native), 2u);
+            EXPECT_EQ(table.count(Coverage::missing_text), 0u);
+        } else {
+            EXPECT_EQ(table.cells.size(), 2u);
+            EXPECT_EQ(table.count(Coverage::reliable_native), 0u);
+            EXPECT_EQ(table.count(Coverage::missing_text), 1u);
+        }
+    }
+    EXPECT_EQ(page.detected_cells, 5u);
+    EXPECT_EQ(page.native_cells, 2u);
+    EXPECT_EQ(page.ocr_calls - page.ocr_retries, 1u);
+    EXPECT_EQ(page.skipped_empty, 2u);
 }
 
 TEST(ProcessPdf, DoesNotTrustNativeDigitsWithAnOutlinedMinus) {
@@ -153,9 +207,16 @@ TEST(ProcessPdf, DoesNotTrustNativeDigitsWithAnOutlinedMinus) {
     const auto result = measure_pdf("sign.pdf", 1, pages);
     ASSERT_EQ(pages.size(), 1u);
     EXPECT_EQ(pages[0].native_cells, 0u);
-    EXPECT_GT(pages[0].ocr_calls, 0u);
+    ASSERT_EQ(pages[0].coverage.size(), 1u);
+    const auto& cell = pages[0].coverage.front().cells.at(0);
+    EXPECT_EQ(cell.state, Coverage::incomplete);
+    EXPECT_EQ(cell.reason, "detachedSign");
+    EXPECT_EQ(pages[0].ocr_calls - pages[0].ocr_retries, 1u);
     ASSERT_EQ(result.at(0).tables.size(), 1u);
     EXPECT_EQ(result[0].tables[0], (parsing::tables_to_json::Table{{"- 12345678"}}));
+    const auto native = measure_pdf("sign.pdf", 1, pages, TextMode::native);
+    EXPECT_EQ(native.at(0).tables.at(0), (parsing::tables_to_json::Table{{"12345678"}}));
+    EXPECT_EQ(pages.at(0).ocr_calls, 0u);
 }
 
 TEST(ProcessPdf, ReadsVeryPaleOutlinesWithDarkAndPaleRules) {
@@ -185,8 +246,22 @@ TEST(ProcessPdf, ReadsVeryPaleOutlinesWithDarkAndPaleRules) {
     ASSERT_EQ(cairo_surface_status(pdf.get()), CAIRO_STATUS_SUCCESS);
     const auto expected =
         Json::parse(R"([{"page":1,"table":[["12345",""]]},{"page":2,"table":[["12345",""]]}])");
-    EXPECT_EQ(capture_json("pale.pdf", 2), expected);
+    std::vector<PageMetrics> pages;
+    const auto result = measure_pdf("pale.pdf", 2, pages);
+    std::ostringstream out;
+    write_result(out, result);
+    EXPECT_EQ(Json::parse(out.str()), expected);
     EXPECT_EQ(capture_json("pale.pdf", 1), expected);
+    ASSERT_EQ(pages.size(), 2u);
+    ASSERT_FALSE(pages[0].adaptive);
+    EXPECT_EQ(pages[0].coverage.at(0).count(Coverage::uncertain), 1u);
+    EXPECT_EQ(pages[0].recovered_pale_cells, 1u);
+    EXPECT_TRUE(pages[1].adaptive);
+    EXPECT_EQ(pages[1].coverage.at(0).count(Coverage::missing_text), 1u);
+    for (const auto& page : pages) {
+        EXPECT_EQ(page.coverage.at(0).count(Coverage::confirmed_empty), 1u);
+        EXPECT_EQ(page.recognized_pale_cells, 1u);
+    }
 }
 
 TEST(ProcessPdf, ReadsOutlinedDecimalAndSkipsEmptyCellWithThickDivider) {

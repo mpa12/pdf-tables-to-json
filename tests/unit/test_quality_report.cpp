@@ -23,6 +23,13 @@ TEST(QualityReport, IncludesRejectedAndRetainedPagesEvenWithoutOutput) {
     EXPECT_EQ(details[0].at("sourcePage"), 1);
     EXPECT_EQ(details[0].at("retainedPage"), 1);
     EXPECT_EQ(details[0].at("kept"), true);
+    EXPECT_EQ(details[0].at("status"), "retainedEmpty");
+    EXPECT_EQ(details[1].at("status"), "rejected");
+    EXPECT_EQ(details[1].at("textLayer"), nullptr);
+    EXPECT_EQ(details[1].at("coverage"), nullptr);
+    EXPECT_EQ(report.at("textSourcePages").at("none"), 2);
+    EXPECT_EQ(report.at("retainedEmptyPages"), 1);
+    EXPECT_EQ(report.at("rejectedPages"), 1);
     EXPECT_EQ(details[0].at("gridMethod"), "fixed");
     EXPECT_EQ(details[0].at("components").at(0).at("confidence"), "unlikely");
     EXPECT_EQ(details[0].at("exportedTables"), 0);
@@ -60,6 +67,9 @@ TEST(QualityReport, SumsSourceCountersSeparatelyFromRaggedExportAndRetainedIndic
     p.changed_retry_cells = 1;
     p.recovered_pale_cells = 2;
     p.recognized_pale_cells = 1;
+    p.accepted_ocr_cells = 1;
+    p.grid_decision.fallback = "adaptiveEvidence";
+    pages[3].grid_decision.lightweight = true;
     pages[3].detected_cells = 2;
     pages[3].native_cells = 1;
     pages[3].ocr_calls = 2;
@@ -70,6 +80,16 @@ TEST(QualityReport, SumsSourceCountersSeparatelyFromRaggedExportAndRetainedIndic
     EXPECT_EQ(page.at("sourcePage"), 3);
     EXPECT_EQ(page.at("retainedPage"), 2);
     EXPECT_EQ(page.at("gridMethod"), "adaptive");
+    EXPECT_EQ(page.at("textSource"), "mixed");
+    EXPECT_EQ(page.at("gridFallback"), "adaptiveEvidence");
+    const auto& failed = report.at("pages").at(3);
+    EXPECT_EQ(failed.at("gridPath"), "light");
+    EXPECT_EQ(failed.at("gridFallback"), nullptr);
+    EXPECT_EQ(failed.at("textSource"), "native"); // No accepted OCR words.
+    EXPECT_EQ(failed.at("ocrCells"), 1);
+    EXPECT_EQ(report.at("lightPages"), 1);
+    EXPECT_EQ(report.at("fullPages"), 3);
+    EXPECT_EQ(report.at("fallbackPages"), 1);
     EXPECT_EQ(page.at("components").at(0).at("confidence"), "ambiguous");
     EXPECT_EQ(page.at("components").at(1), Json::parse(R"({"confidence":"strong",
         "cells":4,"sharedBorders":3,"support":0.875,"openFraction":0.125})"));
@@ -81,17 +101,13 @@ TEST(QualityReport, SumsSourceCountersSeparatelyFromRaggedExportAndRetainedIndic
     EXPECT_EQ(report.at("result"), Json::parse(R"([
         {"page":2,"table":[["Title"],["","001"]]},
         {"page":2,"table":[["42"]]}, {"page":3,"table":[["123","456"]]}])"));
-    const Json expected = {{"detectedCells", 7},
-                           {"exportedTables", 3},
-                           {"exportedCells", 6},
-                           {"omittedNativeWords", 3},
-                           {"ocrCalls", 7},
-                           {"ocrRetries", 4},
-                           {"retriedCells", 3},
-                           {"nativeCells", 3},
-                           {"skippedEmpty", 1},
-                           {"recoveredPaleCells", 2},
-                           {"recognizedPaleCells", 1},
+    const Json expected = {{"detectedCells", 7},      {"exportedTables", 3},
+                           {"exportedCells", 6},      {"omittedNativeWords", 3},
+                           {"ocrCalls", 7},           {"acceptedOcrCells", 1},
+                           {"ocrCells", 3},           {"skippedCells", 1},
+                           {"ocrRetries", 4},         {"retriedCells", 3},
+                           {"nativeCells", 3},        {"skippedEmpty", 1},
+                           {"recoveredPaleCells", 2}, {"recognizedPaleCells", 1},
                            {"changedRetryCells", 1}};
     for (const auto& [key, count] : expected.items()) {
         SCOPED_TRACE(key);

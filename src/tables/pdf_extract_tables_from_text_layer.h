@@ -58,7 +58,12 @@ struct ExportedGroup {
 };
 using ExportMap = std::vector<ExportedGroup>;
 [[nodiscard]] std::vector<Table> export_grid(Grid& groups, ExportMap& mapping);
-[[nodiscard]] std::vector<Word> page_words(poppler::page& page);
+struct WordFilterCounts {
+    size_t blank = 0, invalid_boxes = 0;
+};
+[[nodiscard]] bool keep_page_word(const Word& word, WordFilterCounts* dropped = nullptr);
+[[nodiscard]] std::vector<Word> page_words(poppler::page& page,
+                                           WordFilterCounts* dropped = nullptr);
 [[nodiscard]] std::vector<Table> extract_tables(const std::vector<Word>& words,
                                                 const cv::Mat& image, double dpi = render_dpi,
                                                 ExtractionStats* stats = nullptr);

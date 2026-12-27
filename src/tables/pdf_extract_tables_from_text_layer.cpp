@@ -497,18 +497,27 @@ std::vector<Table> extract_page(poppler::page& page, ExtractionStats* stats, boo
     return extract_tables(words, image, render_dpi, stats);
 }
 
-std::vector<Word> page_words(poppler::page& page) {
+bool keep_page_word(const Word& word, WordFilterCounts* dropped) {
+    if (word.text.find_first_not_of(" \t\r\n") == std::string::npos) {
+        if (dropped) ++dropped->blank;
+        return false;
+    }
+    if (!std::isfinite(word.left) || !std::isfinite(word.top) || !std::isfinite(word.right) ||
+        !std::isfinite(word.bottom) || word.right <= word.left || word.bottom <= word.top) {
+        if (dropped) ++dropped->invalid_boxes;
+        return false;
+    }
+    return true;
+}
+
+std::vector<Word> page_words(poppler::page& page, WordFilterCounts* dropped) {
     std::vector<Word> words;
     for (const auto& box : page.text_list()) {
         const auto rect = box.bbox();
         const auto bytes = box.text().to_utf8();
-        std::string text(bytes.begin(), bytes.end());
-        if (text.empty() || text.find_first_not_of(" \t\r\n") == std::string::npos) continue;
-        if (!std::isfinite(rect.left()) || !std::isfinite(rect.top()) ||
-            !std::isfinite(rect.right()) || !std::isfinite(rect.bottom()) || rect.width() <= 0 ||
-            rect.height() <= 0)
-            continue;
-        words.push_back({rect.left(), rect.top(), rect.right(), rect.bottom(), std::move(text)});
+        Word word{rect.left(), rect.top(), rect.right(), rect.bottom(),
+                  std::string(bytes.begin(), bytes.end())};
+        if (keep_page_word(word, dropped)) words.push_back(std::move(word));
     }
     return words;
 }

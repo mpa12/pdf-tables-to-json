@@ -1,6 +1,6 @@
 # pdf-tables-to-json
 
-Extract tables with visible cell borders from PDFs and save them as JSON. The fast pipeline uses existing PDF words where they cover the visible text. It runs Russian and English OCR on the remaining cells. Workers process pages in parallel and return tables in document order.
+Extract tables with visible cell borders from PDFs and save them as JSON. By default, the fast pipeline uses existing PDF words where they cover the visible text. It runs Russian and English OCR where needed. Workers process pages in parallel and return tables in document order.
 
 Cells are strings, including numbers with leading zeros. Empty cells stay `""`. Merged cells can make rows different lengths. The `page` field counts retained pages, starting at 1. A closed frame can look like a table. The installed tools do not detect borderless tables. Check critical values against the page: neither OCR nor text-layer checks guarantee correct digits. See [quality checks](docs/12_quality.md) and [local performance measurements](docs/13_performance.md).
 
@@ -20,6 +20,8 @@ Check the exit status before reading `result.json`. In Bash, run `printf '%s\n' 
 
 - **Exit code `0`:** The command succeeded. `result.json` contains a JSON array. An empty array (`[]`) means the tool exported no tables.
 - **Nonzero exit code:** The command failed. Discard stdout, even if some bytes were written.
+
+To read only the PDF text and never run OCR, use `pdf_extract_tables documents/input.pdf --text-mode native`. Image-only cells can return empty strings. Omit the option or use `--text-mode auto` for the default behavior.
 
 `pdf_extract_tables` creates no intermediate files. For automated use, run `OMP_THREAD_LIMIT=1 pdf_extract_tables "/path/to/input.pdf" 2`. See the [direct CLI contract](docs/1_build_and_usage.md#end-to-end-extraction) for thread limits, diagnostics and `--version`.
 

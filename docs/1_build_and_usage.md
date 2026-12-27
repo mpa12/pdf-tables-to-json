@@ -70,14 +70,17 @@ For a subprocess that needs only the tables, use the direct CLI. It needs no wor
 
 ```sh
 OMP_THREAD_LIMIT=1 pdf_extract_tables "/tmp/Пример с пробелами.pdf" 2
+pdf_extract_tables input.pdf 2 --text-mode auto
+pdf_extract_tables input.pdf --text-mode native
 pdf_extract_tables --version
 ```
 
-- **Arguments:** `pdf_extract_tables <input.pdf> [workers]`. Pass an absolute or relative path as one argument. Use an argument array without a shell; do not include literal shell quotes. `workers` is a decimal integer from 1 to 32 (default 2).
+- **Arguments:** `pdf_extract_tables <input.pdf> [workers] [--text-mode auto|native]`. Pass an absolute or relative path as one argument. Use an argument array without a shell; do not include literal shell quotes. `workers` is a decimal integer from 1 to 32 (default 2). If supplied, put it before `--text-mode`. Pass the flag and its value as two separate arguments, once, at the end.
+- **Text mode:** `auto` (default) checks PDF words against the page and uses OCR where needed. `native` uses only mapped PDF words, without checking them against the ink. It never runs OCR. A scan or outlined text can give `""` even when you can see text in the cell. Both modes use the same grid selection and page numbering.
 - **stdout:** one UTF-8 JSON array followed by a newline, for example `[{"page":1,"table":[["0012",""]]}]`. Tables follow source order. `page` counts only pages retained by the detector, starting at 1. Cells are strings; rows can differ in length. See the [schema](9_pdf_extract_tables_from_text_layer.md).
 - **No exported tables:** exit 0 and `[]`, even if the detector retained pages but extraction found no cells.
 - **stderr:** human-readable diagnostics, including library warnings even on success. Drain both streams concurrently. Do not merge them or use message text to decide success.
-- **Exit codes:** 0 success, 1 caught error (including invalid worker count, input, rendering, OCR or output failure), 2 wrong positional argument count. Processing finishes before serialization. On failure discard stdout: a write failure or signal can leave partial data. Accept only a normal exit 0 and a complete JSON array.
+- **Exit codes:** 0 success, 1 caught error (including invalid worker count, invalid mode value, input, rendering, OCR or output failure), 2 usage error such as a missing mode value or too many arguments. Processing finishes before serialization. On failure discard stdout: a write failure or signal can leave partial data. Accept only a normal exit 0 and a complete JSON array.
 - **Version query:** `pdf_extract_tables --version` prints only the CMake project version and a newline on stdout, then exits 0. No PDF is needed. This is not the JSON protocol version or an OCR model identifier.
 
 ### CPU and memory
@@ -90,9 +93,13 @@ This limits parallel work, not the total number of OS threads, CPU percentage or
 
 ```sh
 ./build/bin/pdf_extract_tables_debug input.pdf
+# In a fresh working directory, with a relative input path:
+./build/bin/pdf_extract_tables_debug input.pdf --text-mode native
 ```
 
-This runs the same extraction as `pdf_extract_tables input.pdf 1`, including OCR and export in memory. It writes 19 PDFs and two JSON files to `output/debug/input/`. It writes nothing to stdout on success. The directory name comes from the input filename without its last extension. For example, `documents/1.pdf` uses `output/debug/1/`.
+Use `pdf_extract_tables_debug <input.pdf> [--text-mode auto|native]`. This runs the same extraction as `pdf_extract_tables input.pdf 1` with the same mode. The default is `auto`. Detailed debug takes no worker count. `--legacy` rejects `--text-mode`.
+
+Detailed debug writes 19 PDFs and two JSON files to `output/debug/input/`. It writes nothing to stdout on success. The directory name comes from the input filename without its last extension. For example, `documents/1.pdf` uses `output/debug/1/`.
 
 | File | What to check |
 |---|---|
@@ -102,7 +109,7 @@ This runs the same extraction as `pdf_extract_tables input.pdf 1`, including OCR
 | `04_denoised.pdf` | Selected image after noise removal, before rotation |
 | `05_deskew.pdf` | Aligned image at its actual size, with the angle in degrees or `no rotation` |
 
-Each PDF has one page per source page in order, even when no tables are found. Read the label below the image for the source page number. A selected threshold does not mean the page contains a table.
+Each PDF has one page per source page in order, even when no tables are found. On the light grid path, files 04 and 05 show the fixed image unchanged and label noise removal and deskew as skipped. Read the label below the image for the source page number. A selected threshold does not mean the page contains a table.
 
 Files 06–11 show the selected grid over the aligned grayscale source, before OCR removes borders. The footer says which threshold won and whether the page was kept. A rejected page can still show lines. A kept page can have no exportable cells.
 
@@ -131,7 +138,7 @@ Files 12–18 show how the extractor read each cell. Match `T1 R3C2` to table 1,
 
 File 17 uses the arithmetic mean of available first-pass word confidences, giving each word equal weight. The label rounds down. This is not the internal candidate score, which also considers ink coverage and other evidence. A changed reading is not necessarily better. Compare files 13, 16 and 18 before trusting a change.
 
-Pages without cells are marked `skipped`. If there are cells but none need recognition, the views still show their sources and skip reasons. Diagnostics never request extra OCR attempts.
+Pages without cells are marked `skipped`. In automatic mode, if there are cells but none need recognition, the views still show their sources and skip reasons. In `native` mode, files 12–18 are marked `skipped: native mode`; check the mapped words in the report instead. Diagnostics never request extra OCR attempts.
 
 | File | What to check |
 |---|---|
@@ -151,19 +158,25 @@ Pages without cells are marked `skipped`. If there are cells but none need recog
 | `exportedTables`, `exportedCells` | Objects in `20_result.json` and the sum of their actual row lengths. Empty strings count once. No span expansion or padding. |
 | `detectedCells` | Physical cells before text decisions and export. |
 | `nativeCells`, `ocrCells`, `skippedCells` | Cells using PDF words, cells sent to OCR at least once, and all other cells. These add up to `detectedCells`. OCR can still return no accepted text. |
-| `skippedEmpty` | Cells skipped after failed ink recovery or an empty layout. This does not include cells outside the page. |
+| `skippedEmpty` | Confirmed blanks and cells skipped after failed ink recovery or an empty layout. This does not include cells outside the page. |
 | `recoveredPaleCells`, `recognizedPaleCells` | Cells where recovery restored ink before layout, and pale regions with accepted words after clipping. Adaptive preparation can flag pale ink without recovery. These counters can overlap. |
 | `ocrCalls`, `ocrRetries`, `retriedCells` | All OCR attempts, extra attempts after the first, and distinct cells tried again. `ocrCalls - ocrRetries` equals `ocrCells`. |
 | `changedRetryCells` | Cells where the selected retry passed the confidence check and its nonempty raw text differed from the first reading, before clipping. Not a count of corrections. |
 | `elapsedMs` | Wall time in milliseconds from opening the trace through PDF publication, including extraction and writing page details. Excludes finishing the JSON files. |
+
+Each page also has the [measurement counters](12_quality.md#counters-and-totals), including `mappedWords`, `omittedNativeWords` and `acceptedOcrCells`. The report sums them across pages. See [page decisions](12_quality.md#page-decisions-and-timings) for the totals by status, geometry and text source. The trace has no stage timings.
+
+- **Geometry:** `gridPath` is `light` or `full`. `gridFallback` gives the first reason for abandoning the light path or null. It says nothing about whether OCR was needed.
+- **Text:** The report uses `textMode: "automatic"` for the CLI value `auto` and `textMode: "native"` for `native`. `textSource` is `native`, `ocr`, `mixed` or `none`, based on words accepted before export. An unsuccessful attempt counts toward `ocrCells`, not `acceptedOcrCells` or the page source. `textLayer` compares [page and assigned words](12_quality.md#pdf-word-evidence) before OCR. `coverage` counts [cell decisions](12_quality.md#cell-coverage). Both fields are null when not evaluated.
 
 All rectangles use `{x, y, width, height}` in **aligned page pixels**, with the origin at the top left, x to the right and y down. Cell borders may fall between pixels. The PDF footer is outside this frame. No retry padding or magnification is included.
 
 - **Page:** `sourcePage` starts at 1. `retainedPage` is null for a rejected page; otherwise it counts kept pages from 1, just like `page` in the result. `status` is `rejected`, `retainedEmpty` or `exported`. `gridMethod` is `fixed` or `adaptive`, even for rejected pages. `adaptiveEvaluated` and `reconstructed` say whether the adaptive candidate was tried and the selected mask went through grid reconstruction. `rotationDegrees` is the applied angle (0 for none). `alignedSize` gives pixel `width` and `height` at `dpi`. `tables` lists physical groups.
 - **Table:** `id` matches file 08. `rows` and `columns` use known range ends or null if unknown. `physicalCells` counts entries in `cells`. `structure` is `strong`, `ambiguous`, `unlikely` or null. `exportIndex` is the **zero-based index in the whole result array**, or null for an omitted group. It need not match the table ID.
 - **Cell:** `id` matches the overlays within its table. `row` and `column` start at 1. `rowspan` and `colspan` count logical positions. All four are null when there is no reliable range. `bounds` gives the physical box. `exportPosition` is `[rowIndex, valueIndex]`, both **zero-based** inside the exported table. `finalText` is that exact string after word assignment and line grouping. Both fields are null for omitted cells; an exported empty cell has `finalText: ""`.
-- **Source:** `source` is `native`, `ocr` or `skipped`. `nativeRejected` means PDF words were present but failed a check. `nativeRejectionReason` is null otherwise. Possible reasons are `noInk`, `replacementCharacter`, `invalidBox`, `outsideCell`, `wordWithoutInk`, `overlappingWords`, `uncoveredInk` and `detachedSign`. `recovered` marks successful pale recovery; `pale` marks the pale confidence check.
-- **Reading:** `outcome` distinguishes `native`, `accepted`, `outside`, `recoveryFailed`, `emptyLayout`, `noWords`, `belowConfidence` and `clipped`. `accepted` is true for native text or OCR that contributed words after clipping. `chosenAttempt` indexes `attempts` from **zero**, even for a rejected winner. File 18 numbers the same attempts from 1. Without OCR, the index is null and the array is empty.
+- **Before recognition:** `mappedWords` counts the PDF words in this physical cell. `nativeText` groups them into lines before any rejection, or is null without words. The report replaces malformed UTF-8 bytes with U+FFFD. `coverage` gives the decision and `coverageReason` the specific check. `covered`, `blankInterior`, `inkWithoutWords` and `possiblePaleInk` describe passing words, a verified blank, marks without words and possible faint text. Other reasons follow below. Both coverage fields are null in native mode.
+- **Source:** `source` is `native`, `ocr` (attempted, even if rejected) or `skipped`. `nativeRejected` means PDF words were present but failed a check. `nativeRejectionReason` is null otherwise. Possible reasons are `outsidePage`, `noInk`, `replacementCharacter`, `invalidUtf8`, `blankWord`, `invalidBox`, `outsideCell`, `wordWithoutInk`, `overlappingWords`, `uncoveredInk` and `detachedSign`. `recovered` marks successful pale recovery; `pale` marks the pale confidence check.
+- **Reading:** `noMappedWords` in native mode means there was no mapped text and OCR was disabled. It does not confirm a blank. Other `outcome` values are `native`, `accepted`, `outside`, `confirmedEmpty`, `recoveryFailed`, `emptyLayout`, `noWords`, `belowConfidence` and `clipped`. `accepted` is true for native text or OCR that contributed words after clipping. `chosenAttempt` indexes `attempts` from **zero**, even for a rejected winner. File 18 numbers the same attempts from 1. Without OCR, the index is null and the array is empty.
 - **Attempt:** `mode` is the segmentation mode, `preparation` is `cleaned`, `gray` or `otsu`, and `crop` is the source rectangle. `rawText` joins the candidate words with spaces. Each item in `words` has `text`, `bounds` and `confidence` (null if unavailable). `displayConfidence` is the unrounded mean used by file 17, or null without valid values. `score` is the internal candidate score. `doubtful` and `belowConfidence` record the quality checks. `retryReason` is null on the first attempt, then `doubtful` or `column`.
 
 **Synthetic example.** Suppose a blank page precedes a table with a two-column heading. The first cell below it spans two rows. The last row has only one value:
@@ -208,8 +221,8 @@ Except for `pdf_extract_tables`, input paths below must be relative to the proce
 | `pdf_filter_table_pages input.pdf` | none | `output/detect_tables_docs` |
 | `pdf_add_text_layer input.pdf` | languages (`rus+eng`) | `output/text_layer_docs` |
 | `pdf_extract_tables_from_text_layer input.pdf` | none | `output/json_docs` |
-| `pdf_extract_tables input.pdf` | workers (1–32; 2) | stdout only |
-| `pdf_extract_tables_debug input.pdf` | none | `output/debug/input/` |
+| `pdf_extract_tables input.pdf` | workers (1–32; 2), then `--text-mode auto` (default) or `--text-mode native` | stdout only |
+| `pdf_extract_tables_debug input.pdf` | `--text-mode auto` (default) or `--text-mode native` | `output/debug/input/` |
 | `pdf_extract_tables_debug --legacy input.pdf` | none | legacy stage directories above |
 
 Legacy tools generally log progress to stdout and errors/warnings to stderr; only `pdf_extract_tables` promises an array on stdout. Wrong positional argument counts return 2; caught processing/validation exceptions return 1; success returns 0. For structured errors, configurable output destinations, and absolute paths across all tools use [protocol mode](3_cli_json_protocol.md), not log parsing.
@@ -234,7 +247,8 @@ The containing CMake project should enable C++17. The subdirectory builds the pr
 
 int main() {
     try {
-        const auto result = parsing::process_pdf::process_pdf("input.pdf", 2);
+        using parsing::process_pdf::TextMode;
+        const auto result = parsing::process_pdf::process_pdf("input.pdf", 2, TextMode::native);
         parsing::process_pdf::write_result(std::cout, result);
         std::cout.flush();
         if (!std::cout) throw std::runtime_error("Cannot write JSON.");
@@ -244,6 +258,8 @@ int main() {
     }
 }
 ```
+
+`process_pdf("input.pdf")` still uses two workers and `TextMode::automatic` (CLI `auto`). Pass a worker count from 1 to 32 before the mode. The example uses `TextMode::native` to disable OCR. The same optional final argument works with `measure_pdf(input, workers, pages, mode)` and, with `process_pdf_debug_core` and `debug/trace_pdf.h`, `parsing::debug::trace_pdf(input, nullptr, mode)`.
 
 `process_pdf` returns a `ProcessingResult` with one `PageResult` per source page. Each entry contains `kept`, `tables`, and extraction `stats`. Unlike the old `void` API, this function does not print JSON.
 

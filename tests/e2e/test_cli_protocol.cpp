@@ -1,4 +1,6 @@
+#include "pipeline/pdf_extract_tables.h"
 #include "support/pdf_fixture.h"
+#include <sstream>
 #include "pdf/render.h"
 #include "pdf/raster_writer.h"
 #include <gmock/gmock.h>
@@ -12,6 +14,7 @@
 #include <fstream>
 #include <iterator>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 #include <sys/wait.h>
 #include <fcntl.h>
@@ -143,6 +146,11 @@ TEST_P(CliProtocolOperation, BlankInputAndRequestValidation) {
     req = request(pdf);
     req["options"]["unknown"] = 1;
     ASSERT_NO_FATAL_FAILURE(invoke(op, req, "invalid_request", response));
+    if (op != "pdf_extract_tables") {
+        req = request(pdf);
+        req["options"]["textMode"] = "native";
+        ASSERT_NO_FATAL_FAILURE(invoke(op, req, "invalid_request", response));
+    }
     req = request(pdf);
     req["protocolVersion"] = 2;
     ASSERT_NO_FATAL_FAILURE(invoke(op, req, "invalid_request", response));
@@ -174,6 +182,145 @@ TEST_F(CliProtocol, FastDirectExtractionNeedsNoWorkspace) {
     EXPECT_FALSE(fs::exists("output"));
 }
 
+TEST_F(CliProtocol, TextModesMatchCoreFastTraceAndProtocol) {
+    using namespace parsing::process_pdf;
+    const auto input = root / "mixed text.pdf";
+    test_support::create_mixed_text_fixture(input);
+    for (const auto mode : {TextMode::automatic, TextMode::native}) {
+        const bool native = mode == TextMode::native;
+        const std::string option = native ? "native" : "auto";
+        SCOPED_TRACE(option);
+        std::ostringstream core;
+        write_result(core, process_pdf(input, 1, mode));
+        const auto expected =
+            Json::parse(native ? R"([{"page":1,"table":[["001-O0","",""]]}])"
+                               : R"([{"page":1,"table":[["001-O0","12345",""]]}])");
+        ASSERT_EQ(Json::parse(core.str()), expected);
+        const auto relative = input.filename().string();
+        for (const auto& args :
+             std::vector<std::vector<std::string>>{{relative, "--text-mode", option},
+                                                   {input.string(), "32", "--text-mode", option}}) {
+            ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables", args));
+            ASSERT_EQ(exit_code, 0) << stderr_text;
+            EXPECT_EQ(stdout_text, core.str());
+        }
+        const auto run = fs::path("output/debug") / input.stem();
+        if (!native) {
+            ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables", {relative}));
+            ASSERT_EQ(exit_code, 0) << stderr_text;
+            EXPECT_EQ(stdout_text, core.str());
+            ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables_debug", {relative}));
+            ASSERT_EQ(exit_code, 0) << stderr_text;
+            EXPECT_EQ(Json::parse(std::ifstream(run / "20_result.json")), expected);
+            fs::rename(run, run.parent_path() / "default");
+        }
+
+        ASSERT_NO_FATAL_FAILURE(
+            run_cli("pdf_extract_tables_debug", {relative, "--text-mode", option}));
+        ASSERT_EQ(exit_code, 0) << stderr_text;
+        EXPECT_TRUE(stdout_text.empty());
+        EXPECT_EQ(Json::parse(std::ifstream(run / "20_result.json")), expected);
+        const auto report = Json::parse(std::ifstream(run / "report.json"));
+        EXPECT_EQ(report.at("pages").at(0).at("textMode"), native ? "native" : "automatic");
+        EXPECT_EQ(report.at("ocrCells"), native ? 0 : 1);
+        fs::rename(run, run.parent_path() / option);
+
+        for (bool with_workers : {false, true}) {
+            auto req = request(input);
+            req["options"]["textMode"] = option;
+            if (with_workers) req["options"]["workers"] = 1;
+            Json response;
+            ASSERT_NO_FATAL_FAILURE(invoke("pdf_extract_tables", req, "", response));
+            EXPECT_EQ(response.at("data"), expected);
+            EXPECT_EQ(response.at("hasTables"), true);
+            const fs::path workspace = req.at("workspace").get<std::string>();
+            EXPECT_EQ(Json::parse(std::ifstream(workspace / "result.json")), expected);
+        }
+        if (!native) {
+            Json response;
+            ASSERT_NO_FATAL_FAILURE(invoke("pdf_extract_tables", request(input), "", response));
+            EXPECT_EQ(response.at("data"), expected);
+        }
+    }
+}
+
+TEST_F(CliProtocol, TextModeRejectsMalformedArgumentsAndLegacy) {
+    const auto input = pdf.filename().string();
+    for (const auto* op : {"pdf_extract_tables", "pdf_extract_tables_debug"}) {
+        SCOPED_TRACE(op);
+        for (const auto& args : std::vector<std::vector<std::string>>{
+                 {input, "--text-mode"},
+                 {input, "--text-mode", ""},
+                 {input, "--text-mode=auto"},
+                 {input, "--text-mode", "ocr"},
+                 {input, "--text-mode", "Native"},
+                 {input, "--text-mode", "auto "},
+                 {input, "--text-mode", "native", "1"},
+                 {input, "--text-mode", "auto", "--text-mode", "native"},
+                 {input, "--wrong", "auto"},
+                 {"--text-mode", "auto", input}}) {
+            SCOPED_TRACE(testing::PrintToString(args));
+            ASSERT_NO_FATAL_FAILURE(run_cli(op, args));
+            EXPECT_NE(exit_code, 0);
+            EXPECT_TRUE(stdout_text.empty());
+            EXPECT_FALSE(stderr_text.empty());
+        }
+    }
+    ASSERT_NO_FATAL_FAILURE(
+        run_cli("pdf_extract_tables_debug", {"--legacy", input, "--text-mode", "native"}));
+    EXPECT_EQ(exit_code, 2);
+    ASSERT_NO_FATAL_FAILURE(
+        run_cli("pdf_extract_tables_debug", {pdf.string(), "--text-mode", "auto"}));
+    EXPECT_EQ(exit_code, 1);
+    EXPECT_FALSE(fs::exists("output"));
+    for (const auto* workers : {"0", "33", "2x"}) {
+        ASSERT_NO_FATAL_FAILURE(
+            run_cli("pdf_extract_tables", {input, workers, "--text-mode", "native"}));
+        EXPECT_EQ(exit_code, 1);
+        EXPECT_TRUE(stdout_text.empty());
+    }
+}
+
+TEST_F(CliProtocol, TextModeRequiresExactProtocolStringsBeforeClaimingWorkspace) {
+    for (const auto& value :
+         std::vector<Json>{nullptr, 1, true, Json::array(), Json::object(), "", "ocr", "automatic",
+                           "NATIVE", " auto", std::string("auto\0x", 6)}) {
+        SCOPED_TRACE(value.dump());
+        auto req = request(pdf);
+        req["options"]["textMode"] = value;
+        Json response;
+        ASSERT_NO_FATAL_FAILURE(invoke("pdf_extract_tables", req, "invalid_request", response));
+        EXPECT_TRUE(fs::is_empty(req.at("workspace").get<std::string>()));
+    }
+}
+
+TEST_F(CliProtocol, NativeEmptyResultPreservesPublicationAndTraceConflicts) {
+    const auto name = pdf.filename().string();
+    ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables", {name, "--text-mode", "native"}));
+    ASSERT_EQ(exit_code, 0) << stderr_text;
+    EXPECT_EQ(stdout_text, "[]\n");
+    const auto output = root / "empty.json";
+    auto req = request(pdf);
+    req["options"]["textMode"] = "native";
+    req["output"] = output.string();
+    Json response;
+    ASSERT_NO_FATAL_FAILURE(invoke("pdf_extract_tables", req, "", response));
+    EXPECT_EQ(response.at("data"), Json::array());
+    EXPECT_EQ(response.at("hasTables"), false);
+    EXPECT_EQ(response.at("artifacts").at("output"), output.string());
+    req["workspace"] = request(pdf).at("workspace");
+    ASSERT_NO_FATAL_FAILURE(invoke("pdf_extract_tables", req, "output_exists", response));
+    EXPECT_EQ(Json::parse(std::ifstream(output)), Json::array());
+    ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables_debug", {name, "--text-mode", "native"}));
+    ASSERT_EQ(exit_code, 0) << stderr_text;
+    ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables_debug", {name, "--text-mode", "auto"}));
+    EXPECT_EQ(exit_code, 1);
+    const auto run = fs::path("output/debug") / pdf.stem();
+    EXPECT_EQ(Json::parse(std::ifstream(run / "20_result.json")), Json::array());
+    EXPECT_EQ(Json::parse(std::ifstream(run / "report.json")).at("pages").at(0).at("textMode"),
+              "native");
+}
+
 TEST_F(CliProtocol, FastDirectErrorsNeverLookLikeEmptyResults) {
     std::ofstream("invalid.pdf") << "not a PDF";
     for (const auto& args : std::vector<std::vector<std::string>>{{},
@@ -193,16 +340,22 @@ TEST_F(CliProtocol, FastDirectErrorsNeverLookLikeEmptyResults) {
 TEST_F(CliProtocol, LateRenderFailureEmitsNoPartialArrayAndOneMachineError) {
     const auto input = root / "failure.pdf";
     ASSERT_NO_THROW(test_support::create_late_render_failure(input));
-    for (int workers : {1, 2, 4}) {
+    for (const auto& [workers, native] :
+         std::vector<std::pair<int, bool>>{{1, false}, {2, false}, {4, false}, {1, true}}) {
         SCOPED_TRACE(workers);
-        ASSERT_NO_FATAL_FAILURE(
-            run_cli("pdf_extract_tables", {input.string(), std::to_string(workers)}));
+        SCOPED_TRACE(native);
+        std::vector<std::string> args{input.string(), std::to_string(workers)};
+        auto req = request(input);
+        req["options"]["workers"] = workers;
+        if (native) {
+            args.insert(args.end(), {"--text-mode", "native"});
+            req["options"]["textMode"] = "native";
+        }
+        ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables", args));
         EXPECT_EQ(exit_code, 1);
         EXPECT_TRUE(stdout_text.empty());
         EXPECT_NE(stderr_text.find("raster dimensions"), std::string::npos);
 
-        auto req = request(input);
-        req["options"]["workers"] = workers;
         const auto output = root / "unpublished.json";
         req["output"] = output.string();
         Json response;
@@ -394,6 +547,13 @@ TEST_F(CliProtocol, DetailedDebugMapsPhysicalCellsToFastOutputAndRecordsRetries)
     EXPECT_EQ(cells.at(4).at("column"), 2);
     EXPECT_EQ(cells.at(4).at("exportPosition"), Json::array({2, 0}));
     EXPECT_EQ(cells.at(4).at("finalText"), "0042");
+    EXPECT_EQ(cells.at(4).at("nativeText"), "0042");
+    EXPECT_EQ(cells.at(4).at("coverage"), "reliableNative");
+    EXPECT_EQ(cells.at(4).at("coverageReason"), "covered");
+    EXPECT_EQ(pages[1].at("textLayer"), nullptr);
+    EXPECT_EQ(pages[1].at("coverage"), nullptr);
+    EXPECT_EQ(pages[2].at("textSource"), "native");
+    EXPECT_EQ(pages[3].at("ocrCells"), 1);
     const auto& retry = pages[3].at("tables").at(0).at("cells").at(1);
     const auto& attempts = retry.at("attempts");
     ASSERT_GE(attempts.size(), 2u);

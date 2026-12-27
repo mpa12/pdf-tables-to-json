@@ -1,5 +1,6 @@
 #pragma once
 #include "pdf/pdf_deskew.h"
+#include "pipeline/pdf_extract_tables.h"
 #include "tables/table_structure.h"
 #include <cstddef>
 #include <optional>
@@ -10,7 +11,10 @@ struct GridTrace;
 }
 
 namespace parsing::process_pdf::detail {
+enum class GridPolicy { full, try_light };
+inline constexpr GridPolicy default_grid_policy = GridPolicy::try_light;
 struct GridSelection {
+    GridDecision decision;
     bool kept = false;
     bool adaptive = false;
     cv::Mat binary, mask;
@@ -30,5 +34,6 @@ struct GridSelection {
     std::optional<std::vector<tables_to_json::Structure>> components_;
 };
 
-[[nodiscard]] GridSelection select_grid(const cv::Mat& gray, debug::GridTrace* trace = nullptr);
+[[nodiscard]] GridSelection select_grid(const cv::Mat& gray, debug::GridTrace* trace = nullptr,
+                                        GridPolicy policy = default_grid_policy);
 } // namespace parsing::process_pdf::detail

@@ -53,6 +53,10 @@ const char* outcome_name(Outcome outcome) {
         return "outside";
     case Outcome::native:
         return "native";
+    case Outcome::no_mapped_words:
+        return "noMappedWords";
+    case Outcome::confirmed_empty:
+        return "confirmedEmpty";
     case Outcome::recovery_failed:
         return "recoveryFailed";
     case Outcome::empty_layout:
@@ -76,25 +80,30 @@ Json cell_record(const OrderedTable& table, size_t i, const CellTrace& trace) {
     for (const auto& attempt : trace.attempts) attempts.push_back(attempt_record(attempt));
     const bool native = trace.outcome == Outcome::native;
     const auto source = native ? "native" : trace.attempts.empty() ? "skipped" : "ocr";
-    return {{"id", cell_id(table, i)},
-            {"row", range ? Json(range->row + 1) : Json(nullptr)},
-            {"column", range ? Json(range->column + 1) : Json(nullptr)},
-            {"rowspan", range ? Json(range->rowspan) : Json(nullptr)},
-            {"colspan", range ? Json(range->colspan) : Json(nullptr)},
-            {"bounds", rectangle(cell.bounds, pdf::pixels_per_point(pdf::default_dpi))},
-            {"source", source},
-            {"nativeRejected", trace.native_rejected},
-            {"nativeRejectionReason", trace.native_rejection_reason.empty()
-                                          ? Json(nullptr)
-                                          : Json(trace.native_rejection_reason)},
-            {"recovered", trace.recovered},
-            {"pale", trace.pale},
-            {"outcome", outcome_name(trace.outcome)},
-            {"accepted", native || trace.outcome == Outcome::accepted},
-            {"attempts", std::move(attempts)},
-            {"chosenAttempt", trace.chosen ? Json(*trace.chosen) : Json(nullptr)},
-            {"exportPosition", nullptr},
-            {"finalText", nullptr}};
+    return {
+        {"id", cell_id(table, i)},
+        {"row", range ? Json(range->row + 1) : Json(nullptr)},
+        {"column", range ? Json(range->column + 1) : Json(nullptr)},
+        {"rowspan", range ? Json(range->rowspan) : Json(nullptr)},
+        {"colspan", range ? Json(range->colspan) : Json(nullptr)},
+        {"bounds", rectangle(cell.bounds, pdf::pixels_per_point(pdf::default_dpi))},
+        {"source", source},
+        {"mappedWords", trace.mapped_words},
+        {"nativeText", trace.mapped_words ? Json(trace.native_text) : Json(nullptr)},
+        {"coverage", trace.coverage ? Json(coverage_name(trace.coverage->state)) : Json(nullptr)},
+        {"coverageReason", trace.coverage ? Json(trace.coverage->reason) : Json(nullptr)},
+        {"nativeRejected", trace.native_rejected},
+        {"nativeRejectionReason", trace.native_rejection_reason.empty()
+                                      ? Json(nullptr)
+                                      : Json(trace.native_rejection_reason)},
+        {"recovered", trace.recovered},
+        {"pale", trace.pale},
+        {"outcome", outcome_name(trace.outcome)},
+        {"accepted", native || trace.outcome == Outcome::accepted},
+        {"attempts", std::move(attempts)},
+        {"chosenAttempt", trace.chosen ? Json(*trace.chosen) : Json(nullptr)},
+        {"exportPosition", nullptr},
+        {"finalText", nullptr}};
 }
 
 Json table_records(const PageInfo& page, const tables_to_json::Grid& grid, const CellTraces& cells,
@@ -140,32 +149,6 @@ Json table_records(const PageInfo& page, const tables_to_json::Grid& grid, const
     return records;
 }
 
-Json totals(const std::vector<process_pdf::PageMetrics>& metrics) {
-    process_pdf::PageMetrics sum;
-    for (const auto& page : metrics) {
-        sum.detected_cells += page.detected_cells;
-        sum.native_cells += page.native_cells;
-        sum.skipped_empty += page.skipped_empty;
-        sum.recovered_pale_cells += page.recovered_pale_cells;
-        sum.recognized_pale_cells += page.recognized_pale_cells;
-        sum.ocr_calls += page.ocr_calls;
-        sum.ocr_retries += page.ocr_retries;
-        sum.retried_cells += page.retried_cells;
-        sum.changed_retry_cells += page.changed_retry_cells;
-    }
-    return {
-        {"detectedCells", sum.detected_cells},
-        {"nativeCells", sum.native_cells},
-        {"ocrCells", sum.ocr_calls - sum.ocr_retries},
-        {"skippedCells", sum.detected_cells - sum.native_cells - (sum.ocr_calls - sum.ocr_retries)},
-        {"skippedEmpty", sum.skipped_empty},
-        {"recoveredPaleCells", sum.recovered_pale_cells},
-        {"recognizedPaleCells", sum.recognized_pale_cells},
-        {"ocrCalls", sum.ocr_calls},
-        {"ocrRetries", sum.ocr_retries},
-        {"retriedCells", sum.retried_cells},
-        {"changedRetryCells", sum.changed_retry_cells}};
-}
 } // namespace
 
 Report::JsonFile::JsonFile(const std::filesystem::path& path)
@@ -189,46 +172,39 @@ Report::Report(const std::filesystem::path& run)
     report_.stream << R"({"pages":[)";
 }
 
-void Report::append(const PageInfo& page, const tables_to_json::Grid& grid, const CellTraces& cells,
-                    const tables_to_json::ExportMap& mapping,
-                    const std::vector<tables_to_json::Table>& tables) {
-    const auto status = !page.kept ? "rejected" : tables.empty() ? "retainedEmpty" : "exported";
-    if (pages_) report_.stream << ',';
-    Json detail{{"sourcePage", ++pages_},
-                {"retainedPage", page.kept ? Json(++retained_) : Json(nullptr)},
-                {"status", status},
-                {"gridMethod", page.adaptive ? "adaptive" : "fixed"},
+void Report::capture(const PageInfo& page, const tables_to_json::Grid& grid,
+                     const CellTraces& cells, const tables_to_json::ExportMap& mapping,
+                     const std::vector<tables_to_json::Table>& tables) {
+    if (!pending_.is_null()) throw std::logic_error("Unfinished diagnostic page");
+    if (page.kept) ++retained_;
+    pending_ = {{"gridMethod", page.adaptive ? "adaptive" : "fixed"},
                 {"adaptiveEvaluated", page.adaptive_evaluated},
                 {"reconstructed", page.reconstructed},
                 {"rotationDegrees", page.rotation},
                 {"dpi", pdf::default_dpi},
                 {"alignedSize", {{"width", page.size.width}, {"height", page.size.height}}},
                 {"tables", table_records(page, grid, cells, mapping, tables, tables_)}};
-    report_.stream << detail << '\n';
     tables_ += tables.size();
 }
 
+void Report::append(const process_pdf::PageResult& result,
+                    const process_pdf::PageMetrics& metrics) {
+    if (pending_.is_null()) throw std::logic_error("Missing diagnostic page");
+    pending_.update(metrics_.add(result, metrics));
+    if (pages_++) report_.stream << ',';
+    // Invalid bytes in rejected PDF text must not prevent a valid OCR result.
+    report_.stream << pending_.dump(-1, ' ', false, Json::error_handler_t::replace) << '\n';
+    pending_ = nullptr;
+}
+
 void Report::publish(const std::filesystem::path& input,
-                     const process_pdf::ProcessingResult& result,
-                     const std::vector<process_pdf::PageMetrics>& metrics) {
-    if (pages_ != result.size() || pages_ != metrics.size())
+                     const process_pdf::ProcessingResult& result) {
+    if (pages_ != result.size() || !pending_.is_null())
         throw std::logic_error("Mismatched diagnostic page counts");
-    size_t retained = 0, exported = 0, values = 0;
-    for (const auto& page : result) {
-        if (!page.kept) continue;
-        ++retained;
-        exported += page.tables.size();
-        for (const auto& table : page.tables)
-            for (const auto& row : table) values += row.size();
-    }
-    if (retained != retained_ || exported != tables_)
+    auto summary = metrics_.summary();
+    if (summary.at("retainedPages") != retained_ || summary.at("exportedTables") != tables_)
         throw std::logic_error("Mismatched diagnostic export counts");
-    auto summary = totals(metrics);
-    summary["exportedCells"] = values;
     summary["input"] = input.filename().string();
-    summary["sourcePages"] = pages_;
-    summary["retainedPages"] = retained_;
-    summary["exportedTables"] = tables_;
     summary["elapsedMs"] =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start_)
             .count();

@@ -9,9 +9,18 @@
 #include <stdexcept>
 
 namespace parsing::process_pdf {
+void detail::validate_options(TextMode mode, Borderless borderless) {
+    if (mode != TextMode::automatic && mode != TextMode::native)
+        throw std::invalid_argument("Invalid text mode.");
+    if (borderless != Borderless::disabled && borderless != Borderless::enabled)
+        throw std::invalid_argument("Invalid borderless option.");
+}
+
 namespace {
-ProcessingResult run(const fs::path& input, size_t workers, std::vector<PageMetrics>* pages,
+ProcessingResult run(const fs::path& input, size_t workers, const TextMode mode,
+                     Borderless borderless, std::vector<PageMetrics>* pages,
                      debug::PageObserver* observer = nullptr) {
+    detail::validate_options(mode, borderless);
     if (!fs::is_regular_file(input))
         throw std::runtime_error("Pass a path to an existing PDF file.");
     if (workers < 1 || workers > 32)
@@ -25,7 +34,8 @@ ProcessingResult run(const fs::path& input, size_t workers, std::vector<PageMetr
     const auto task_count = std::min(workers, static_cast<size_t>(count));
     std::vector<std::future<void>> tasks;
     tasks.reserve(task_count);
-    const auto work = [&reader, &results, &next, &stopped, count, pages, observer]() {
+    const auto work = [&reader, &results, &next, &stopped, count, pages, observer, mode,
+                       borderless]() {
         try {
             // OCR state belongs to one worker and is reused across its pages.
             text_layer_pdf::WorkerOcr ocr;
@@ -33,7 +43,8 @@ ProcessingResult run(const fs::path& input, size_t workers, std::vector<PageMetr
                 const int index = next.fetch_add(1);
                 if (index >= count) break;
                 auto* metrics = pages ? &(*pages)[index] : nullptr;
-                results[index] = detail::process_page(reader, index, ocr, metrics, observer);
+                results[index] = detail::process_page(reader, index, ocr, metrics, observer, mode,
+                                                      detail::default_grid_policy, borderless);
             }
         } catch (...) {
             stopped = true;
@@ -63,17 +74,19 @@ ProcessingResult run(const fs::path& input, size_t workers, std::vector<PageMetr
 } // namespace
 
 ProcessingResult detail::process_with_observer(const fs::path& input, debug::PageObserver& observer,
-                                               std::vector<PageMetrics>* pages) {
-    return run(input, 1, pages, &observer);
+                                               std::vector<PageMetrics>* pages, TextMode mode,
+                                               Borderless borderless) {
+    return run(input, 1, mode, borderless, pages, &observer);
 }
 
-ProcessingResult process_pdf(const fs::path& input, size_t workers) {
-    return run(input, workers, nullptr);
+ProcessingResult process_pdf(const fs::path& input, size_t workers, TextMode mode,
+                             Borderless borderless) {
+    return run(input, workers, mode, borderless, nullptr);
 }
 
-ProcessingResult measure_pdf(const fs::path& input, size_t workers,
-                             std::vector<PageMetrics>& pages) {
-    return run(input, workers, &pages);
+ProcessingResult measure_pdf(const fs::path& input, size_t workers, std::vector<PageMetrics>& pages,
+                             TextMode mode, Borderless borderless) {
+    return run(input, workers, mode, borderless, &pages);
 }
 
 void write_result(std::ostream& out, const ProcessingResult& result) {

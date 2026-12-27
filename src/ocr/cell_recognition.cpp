@@ -190,12 +190,13 @@ recognize_regions(const cv::Mat& cleaned, const std::vector<CellRegion>& cells, 
     if (stats) *stats = {};
     std::vector<tables_to_json::Word> words;
     const double scale = pdf::points_per_pixel(image_dpi);
-    const auto append = [&](const Candidate& result, cv::Rect cell) {
+    const auto append = [&](const Candidate& result, cv::Rect cell,
+                            std::vector<tables_to_json::Word>& output) {
         for (const auto& word : result.words) {
             const auto box = (word.box + cell.tl()) & cell;
             if (!box.empty())
-                words.push_back({box.x * scale, box.y * scale, box.br().x * scale,
-                                 box.br().y * scale, word.text});
+                output.push_back({box.x * scale, box.y * scale, box.br().x * scale,
+                                  box.br().y * scale, word.text});
         }
     };
     if (!outside.empty()) {
@@ -203,7 +204,7 @@ recognize_regions(const cv::Mat& cleaned, const std::vector<CellRegion>& cells, 
         const cv::Rect page({}, outside.size());
         append(read_region(page_ocr.engine(), page, tesseract::PSM_AUTO, Preparation::Cleaned, {},
                            1, ConfidenceCheck::None),
-               page);
+               page, words);
     }
 
     std::vector<Initial> initial;
@@ -236,14 +237,19 @@ recognize_regions(const cv::Mat& cleaned, const std::vector<CellRegion>& cells, 
             if (cell.trace) cell.trace->outcome = debug::Outcome::rejected;
             continue;
         }
-        const auto before = words.size();
-        append(winner, cell.bounds);
+        auto& output = cell.destination ? *cell.destination : words;
+        const auto before = output.size();
+        append(winner, cell.bounds, output);
+        const bool contributed = output.size() > before;
         if (cell.trace) {
-            cell.trace->outcome = words.size() > before  ? debug::Outcome::accepted
+            cell.trace->outcome = contributed            ? debug::Outcome::accepted
                                   : winner.words.empty() ? debug::Outcome::no_words
                                                          : debug::Outcome::clipped;
         }
-        if (stats && cell.pale && words.size() > before) ++stats->recognized_pale_cells;
+        if (stats && contributed) {
+            ++stats->accepted_cells;
+            if (cell.pale) ++stats->recognized_pale_cells;
+        }
     }
     return words;
 }

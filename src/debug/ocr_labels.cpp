@@ -8,7 +8,9 @@ constexpr Color gray{122, 128, 138}, yellow{236, 194, 14}, dark_green{0, 102, 42
 
 OcrLabel source(const CellTrace& cell) {
     if (cell.outcome == Outcome::native) return {dark_green, "PDF"};
+    if (cell.outcome == Outcome::no_mapped_words) return {gray, "no mapped PDF words"};
     if (cell.outcome == Outcome::outside) return {gray, "outside"};
+    if (cell.outcome == Outcome::confirmed_empty) return {gray, "confirmed empty"};
     if (cell.outcome == Outcome::recovery_failed) return {gray, "no recovery"};
     if (cell.outcome == Outcome::empty_layout) return {gray, "empty layout"};
     if (cell.recovered) return {orange, "pale recovery"};

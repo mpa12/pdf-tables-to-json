@@ -41,6 +41,8 @@ struct CellRegion {
     ColumnProfile* profile = nullptr;
     size_t row = 0;
     debug::CellTrace* trace = nullptr;
+    // Append clipped words here instead of returning them in the page-wide list.
+    std::vector<tables_to_json::Word>* destination = nullptr;
 };
 struct CellStats {
     size_t calls = 0;
@@ -48,6 +50,7 @@ struct CellStats {
     size_t retried_cells = 0;
     size_t recognized_pale_cells = 0; // Pale regions contributing at least one clipped word.
     size_t changed_retry_cells = 0;   // Chosen retry changed the literal first reading.
+    size_t accepted_cells = 0;        // All regions contributing at least one clipped word.
 };
 // The page views share a coordinate frame. Cleaned supplies the first pass;
 // gray supplies retries, or can be empty to disable them.

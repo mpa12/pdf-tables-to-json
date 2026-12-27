@@ -13,6 +13,7 @@
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <poppler-document.h>
+#include <sstream>
 
 using namespace parsing::process_pdf_debug;
 
@@ -84,6 +85,10 @@ TEST(ProcessPdfDebug, TracesBothCandidatesAndRejectedPagesWithoutChangingExtract
     EXPECT_EQ(pages[0].at("adaptiveEvaluated"), false);
     EXPECT_EQ(pages[0].at("reconstructed"), false);
     EXPECT_EQ(pages[1].at("gridMethod"), "adaptive");
+    EXPECT_EQ(pages[1].at("gridPath"), "full");
+    EXPECT_EQ(pages[1].at("gridFallback"), "adaptiveEvidence");
+    EXPECT_EQ(pages[1].at("textSource"), "none");
+    EXPECT_EQ(pages[2].at("gridFallback"), "adaptiveEvidence");
     EXPECT_EQ(pages[2].at("gridMethod"), "fixed");
     EXPECT_EQ(pages[2].at("adaptiveEvaluated"), true);
     EXPECT_NE(pages[3].at("rotationDegrees"), 0);
@@ -219,6 +224,52 @@ TEST(ProcessPdfDebug, TracesBothCandidatesAndRejectedPagesWithoutChangingExtract
     }
 }
 
+TEST(ProcessPdfDebug, LightGridCanUseOnlyOcrWithoutRunningSkippedGeometry) {
+    using namespace parsing;
+    test_support::WorkingDirectory directory;
+    pdf::Surface surface(cairo_pdf_surface_create("clean.pdf", 480, 540), cairo_surface_destroy);
+    pdf::Context context(cairo_create(surface.get()), cairo_destroy);
+    auto* cr = context.get();
+    cairo_rectangle(cr, 20, 40, 320, 100);
+    cairo_move_to(cr, 180, 40);
+    cairo_line_to(cr, 180, 140);
+    cairo_stroke(cr);
+    cairo_select_font_face(cr, "DejaVu Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+    cairo_set_font_size(cr, 11);
+    cairo_move_to(cr, 45, 98);
+    cairo_text_path(cr, "12345");
+    cairo_fill(cr);
+    cairo_show_page(cr);
+    cairo_surface_finish(surface.get());
+    pdf::check_cairo(cairo_surface_status(surface.get()));
+
+    const auto plain = process_pdf::process_pdf("clean.pdf", 1);
+    EXPECT_EQ(plain.at(0).tables.at(0), (tables_to_json::Table{{"12345", ""}}));
+    std::ostringstream bytes;
+    process_pdf::write_result(bytes, plain);
+    debug::trace_pdf("clean.pdf");
+    const fs::path run = "output/debug/clean";
+    EXPECT_EQ(read_bytes(run / "20_result.json"), bytes.str());
+    const auto report = nlohmann::json::parse(read_bytes(run / "report.json"));
+    EXPECT_EQ(report.at("textSourcePages").at("ocr"), 1);
+    EXPECT_EQ(report.at("lightPages"), 1);
+    EXPECT_EQ(report.at("fallbackPages"), 0);
+    const auto& page = report.at("pages").at(0);
+    EXPECT_EQ(page.at("gridPath"), "light");
+    EXPECT_EQ(page.at("gridFallback"), nullptr);
+    EXPECT_EQ(page.at("textSource"), "ocr");
+    EXPECT_EQ(page.at("acceptedOcrCells"), 1);
+    EXPECT_EQ(page.at("mappedWords"), 0);
+    EXPECT_FALSE(page.contains("stageMs"));
+    for (auto file : {"03_adaptive_binary.pdf", "04_denoised.pdf", "05_deskew.pdf"}) {
+        SCOPED_TRACE(file);
+        const auto doc = pdf::open_document(run / file);
+        const auto view = pdf::load_page(*doc, 0);
+        const auto text = view->text().to_utf8();
+        EXPECT_THAT(std::string(text.begin(), text.end()), testing::HasSubstr("skipped"));
+    }
+}
+
 TEST(ProcessPdfDebug, ReportJoinsSortedAndOmittedGroupsWithoutInventingLogicalRanges) {
     using namespace parsing;
     using namespace parsing::tables_to_json;
@@ -250,12 +301,14 @@ TEST(ProcessPdfDebug, ReportJoinsSortedAndOmittedGroupsWithoutInventingLogicalRa
     ASSERT_EQ(tables, ordinary);
     ASSERT_EQ(tables.size(), 2u);
     debug::Report writer(".");
-    writer.append(info, grid, traces, mapping, tables);
+    writer.capture(info, grid, traces, mapping, tables);
     process_pdf::PageMetrics metrics;
     metrics.detected_cells = 4;
     metrics.skipped_empty = 3;
     metrics.ocr_calls = 1;
-    writer.publish("dir/fixture.pdf", {{true, tables, {}}}, {metrics});
+    const process_pdf::PageResult result{true, tables, {}};
+    writer.append(result, metrics);
+    writer.publish("dir/fixture.pdf", {result});
     const auto report = nlohmann::json::parse(read_bytes("report.json"));
     EXPECT_EQ(report.at("input"), "fixture.pdf");
     const auto& groups = report.at("pages").at(0).at("tables");
@@ -285,10 +338,11 @@ TEST(ProcessPdfDebug, LateReportConflictPreservesFinalPdfButDoesNotPublishResult
         parsing::debug::Report report(".");
         parsing::debug::StagePdf final("19_final_result.pdf");
         final.skipped({250, 250}, "Page 1 - no exported tables");
-        report.append({{250, 250}, false, false, false, false, 0, {}}, {}, {}, {}, {});
+        report.capture({{250, 250}, false, false, false, false, 0, {}}, {}, {}, {}, {});
+        report.append({}, {});
         final.publish(1);
         fs::create_symlink("missing", "report.json");
-        EXPECT_THROW(report.publish("demo.pdf", {{}}, {{}}), fs::filesystem_error);
+        EXPECT_THROW(report.publish("demo.pdf", {{}}), fs::filesystem_error);
     }
     EXPECT_EQ(fs::read_symlink("report.json"), "missing");
     EXPECT_EQ(parsing::pdf::open_document("19_final_result.pdf")->pages(), 1);
@@ -297,6 +351,22 @@ TEST(ProcessPdfDebug, LateReportConflictPreservesFinalPdfButDoesNotPublishResult
     fs::remove("report.json");
     fs::create_symlink("missing", "20_result.json");
     EXPECT_THROW(parsing::debug::Report("."), std::runtime_error);
+    EXPECT_EQ(fs::read_symlink("20_result.json"), "missing");
+    EXPECT_EQ(std::distance(fs::directory_iterator("."), fs::directory_iterator()), 2);
+}
+
+TEST(ProcessPdfDebug, FinalResultConflictLeavesFinishedReportAndDoesNotOverwrite) {
+    test_support::WorkingDirectory directory;
+    {
+        parsing::debug::Report report(".");
+        report.capture({{250, 250}, false, false, false, false, 0, {}}, {}, {}, {}, {});
+        report.append({}, {});
+        EXPECT_FALSE(fs::exists("report.json"));
+        fs::create_symlink("missing", "20_result.json");
+        EXPECT_THROW(report.publish("demo.pdf", {{}}), fs::filesystem_error);
+    }
+    const auto report = nlohmann::json::parse(read_bytes("report.json"));
+    EXPECT_EQ(report.at("pages").at(0).at("status"), "rejected");
     EXPECT_EQ(fs::read_symlink("20_result.json"), "missing");
     EXPECT_EQ(std::distance(fs::directory_iterator("."), fs::directory_iterator()), 2);
 }

@@ -35,7 +35,8 @@ class PageObserver {
     virtual ~PageObserver() = default;
     virtual void grid_selected(int index, const cv::Mat& gray, const GridTrace& trace,
                                const process_pdf::detail::GridSelection& selection) = 0;
-    // Only called for pages with cells, before erasure and after word assignment.
+    // Only automatic mode on ruled tables calls borders_ready and cells_read.
+    // Native mode and virtual grids go straight from grid_selected to cells_exported.
     virtual void borders_ready(const cv::Mat& aligned, const cv::Mat& erase) = 0;
     virtual void cells_read(const cv::Mat& cleaned, const tables_to_json::Grid& grid,
                             const CellTraces& cells) = 0;
@@ -43,5 +44,7 @@ class PageObserver {
     virtual void cells_exported(const tables_to_json::Grid&, const CellTraces&,
                                 const tables_to_json::ExportMap&,
                                 const std::vector<tables_to_json::Table>&) {}
+    // Measured runs only, including rejections. Grid pointers have expired.
+    virtual void page_finished(const process_pdf::PageResult&, const process_pdf::PageMetrics&) {}
 };
 } // namespace parsing::debug

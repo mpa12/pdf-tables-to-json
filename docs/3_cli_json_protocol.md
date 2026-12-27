@@ -32,7 +32,7 @@ The adapter creates `.cli-protocol` atomically to prevent reuse. It copies the P
 
 | Binary | Allowed options (defaults) |
 | --- | --- |
-| `pdf_extract_tables` | `workers`: integer 1–32 (2) |
+| `pdf_extract_tables` | `workers`: integer 1–32 (2), `textMode`: string `auto` or `native` (`auto`) |
 | `pdf_enhance_contrast` | `threshold`: integer 0–255 (180) |
 | `pdf_denoise` | `maxArea`: integer 1–1000 (4), `threshold`: integer 1–255 (245) |
 | `pdf_add_text_layer` | `languages`: nonempty identifiers joined with `+` (`rus+eng`), e.g. `eng`, `rus+eng` |
@@ -48,7 +48,15 @@ Save a request like the example above as an absolute-path JSON file, substitutin
 ./build/bin/pdf_deskew --request-json /absolute/request.json
 ```
 
-For `pdf_extract_tables`, use the same request fields but omit `output` or give it a JSON destination such as `/absolute/tables.json`; `options` may contain `{"workers": 2}`. The executable selects the operation, not a request field. Paths containing spaces are JSON strings and should be shell-quoted when passed as the request filename.
+For `pdf_extract_tables`, omit `output` or give it a JSON destination such as `/absolute/tables.json`. You can set either option or both. For example, use `"options": {"workers": 2, "textMode": "native"}`. The adapter passes the worker count followed by `--text-mode` and the value as separate arguments, without a shell.
+
+- Omit `textMode` or use `"auto"` to check PDF words against the page and use OCR where needed.
+- `"native"` uses only mapped PDF words. It never runs OCR. A table can contain only empty strings on an image-only page and still give `hasTables: true`. Both modes use the same `data` format and count retained pages from 1.
+- Values are case-sensitive. Other strings, including `"automatic"` and `"ocr"`, and non-string values are invalid. All other tools reject `textMode`, including legacy debug and standalone text-layer export.
+
+**PHP client:** In the [separate client](https://github.com/mpa12/pdf-tables-to-json-php), add an optional string to the fast extraction request builder. Validate `auto` or `native` and send it as `options.textMode` alongside any `workers` setting. Omit it when unset for compatibility with older binaries. Do not send it for debug or change response decoding.
+
+The executable selects the operation, not a request field. Paths containing spaces are JSON strings and should be shell-quoted when passed as the request filename.
 
 Unlike the positional command, `pdf_extract_tables` in protocol mode saves both the input copy and the result array. Use a new workspace for every retry. Separate workspaces prevent filename conflicts but provide no sandbox or timeout. Your program must limit resource use and clean up files.
 

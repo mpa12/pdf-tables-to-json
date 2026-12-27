@@ -1,15 +1,12 @@
 #pragma once
 #include "pipeline/pdf_extract_tables.h"
+#include "pipeline/grid_selection.h"
+#include "debug/page_trace.h"
 #include <poppler/cpp/poppler-document.h>
 #include <opencv2/core.hpp>
 #include <memory>
 #include <mutex>
 #include <vector>
-
-namespace parsing::debug {
-class PageObserver;
-struct CellTrace;
-} // namespace parsing::debug
 
 namespace parsing::text_layer_pdf {
 class WorkerOcr;
@@ -21,24 +18,47 @@ class DocumentReader {
   public:
     explicit DocumentReader(const fs::path& input);
     [[nodiscard]] int page_count();
-    [[nodiscard]] cv::Mat grayscale(int index);
-    [[nodiscard]] std::vector<tables_to_json::Word> words(int index);
+    [[nodiscard]] cv::Mat grayscale(int index, bool* unchanged_frame = nullptr);
+    [[nodiscard]] std::vector<tables_to_json::Word>
+    words(int index, tables_to_json::WordFilterCounts* dropped = nullptr);
 
   private:
     std::unique_ptr<poppler::document> document_;
     std::mutex mutex_;
 };
 
-// Only reuse native words supported by this cell's ink. The page and clipped
-// region use aligned pixels at default DPI; the word boxes use PDF points.
-[[nodiscard]] bool native_text_covers_ink(const tables_to_json::GridCell& cell,
-                                          const cv::Rect& region, const cv::Mat& gray,
-                                          debug::CellTrace* trace = nullptr);
+// Each extent is in PDF points, in the same frame as the words being assessed.
+[[nodiscard]] WordEvidence assess_words(const std::vector<tables_to_json::Word>& words,
+                                        cv::Size2d extent,
+                                        tables_to_json::WordFilterCounts dropped = {});
+[[nodiscard]] WordEvidence assess_assigned_words(const tables_to_json::Grid& grid,
+                                                 cv::Size2d extent);
 
+// Align PDF words once, without preparing or changing either page image.
+void attach_pdf_words(GridSelection& selection, std::vector<tables_to_json::Word> words,
+                      tables_to_json::ExtractionStats& stats);
+
+// Consumes the populated grid's words. Keep the cells in place for the observer.
+[[nodiscard]] std::vector<tables_to_json::Table>
+export_cells(tables_to_json::Grid& grid, const debug::CellTraces& traces = {},
+             debug::PageObserver* observer = nullptr);
+
+// Aligned, border-cleaned page images at default DPI; word boxes in PDF points.
+[[nodiscard]] CellCoverage assess_cell(const tables_to_json::GridCell& cell, const cv::Mat& gray,
+                                       const cv::Mat& binary, bool adaptive);
+[[nodiscard]] std::vector<TableCoverage> assess_tables(const GridSelection& geometry,
+                                                       const cv::Mat& gray);
+
+void validate_options(TextMode mode, Borderless borderless);
 [[nodiscard]] PageResult process_page(DocumentReader& reader, int index,
                                       text_layer_pdf::WorkerOcr& ocr, PageMetrics* metrics,
-                                      debug::PageObserver* observer = nullptr);
+                                      debug::PageObserver* observer = nullptr,
+                                      TextMode mode = TextMode::automatic,
+                                      GridPolicy policy = default_grid_policy,
+                                      Borderless borderless = Borderless::disabled);
 [[nodiscard]] ProcessingResult process_with_observer(const fs::path& input,
                                                      debug::PageObserver& observer,
-                                                     std::vector<PageMetrics>* pages = nullptr);
+                                                     std::vector<PageMetrics>* pages = nullptr,
+                                                     TextMode mode = TextMode::automatic,
+                                                     Borderless borderless = Borderless::disabled);
 } // namespace parsing::process_pdf::detail
