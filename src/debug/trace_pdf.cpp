@@ -96,9 +96,15 @@ class TraceWriter final : public PageObserver {
         ocr_.borders(aligned, erase, status_);
     }
 
+    void orientation_decided(const process_pdf::OrientationMetrics& record,
+                             const process_pdf::detail::OrientationTrace& trace,
+                             const std::vector<tables_to_json::GridCell>&) override {
+        page_.orientations.emplace(record.group, OrientationDetail{record, trace});
+    }
+
     void cells_read(const cv::Mat& cleaned, const tables_to_json::Grid& grid,
                     const CellTraces& cells) override {
-        ocr_.append(cleaned, grid, cells, status_);
+        ocr_.append(cleaned, grid, cells, status_, page_.orientations);
     }
 
     void cells_exported(const tables_to_json::Grid& grid, const CellTraces& cells,

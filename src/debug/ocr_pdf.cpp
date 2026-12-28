@@ -1,5 +1,6 @@
 #include "debug/ocr_pdf.h"
 #include "debug/ocr_labels.h"
+#include "debug/metrics.h"
 #include "debug/table_order.h"
 #include "pdf/coordinates.h"
 #include <opencv2/imgproc.hpp>
@@ -49,6 +50,43 @@ void draw_region(cairo_t* cr, const cv::Rect2d& box, const CellTrace& cell,
     const double band = std::min(9., box.height * 0.4);
     fitted_text(cr, {box.x + 1, box.y + 1, box.width - 2, band}, caption, 6);
 }
+
+void draw_orientation(cairo_t* cr, const OrientationDetail& detail,
+                      const std::vector<tables_to_json::GridCell>& group) {
+    const auto& d = detail.record.decision;
+    blue.paint(cr);
+    cairo_set_line_width(cr, 1.5);
+    rectangle(cr, detail.record.bounds, 0);
+    cairo_stroke(cr);
+    // Samples already index the physical page, like the inverse-mapped attempt crops above.
+    const auto mark = [&](size_t index, std::optional<image::QuarterTurn> vote) {
+        const auto& box = group.at(index).bounds;
+        const auto height = std::min(10., box.height * 0.4);
+        const cv::Rect2d band(box.x + 2, box.br().y - height - 2, box.width - 4, height);
+        if (band.empty()) return;
+        const bool support = vote && vote == d.correction;
+        const bool dissent = vote && d.correction && !support;
+        const auto color = support ? green : dissent ? red : Color{122, 128, 138};
+        color.paint(cr, 0.18);
+        rectangle(cr, band, 0);
+        cairo_fill_preserve(cr);
+        color.paint(cr);
+        cairo_set_line_width(cr, 1);
+        cairo_stroke(cr);
+        std::string label = !vote     ? "abstain"
+                            : support ? "+ support"
+                            : dissent ? "- dissent"
+                                      : "? vote";
+        if (vote) label += " " + std::to_string(static_cast<int>(*vote));
+        fitted_text(cr, band, label, 6);
+    };
+    if (d.method == process_pdf::detail::OrientationMethod::native) {
+        for (const auto& entry : detail.trace.native) mark(entry.cell, entry.correction);
+    } else {
+        for (const auto& entry : detail.trace.probes)
+            mark(entry.sample.cell, entry.probe.correction);
+    }
+}
 } // namespace
 
 OcrPdf::OcrPdf(const std::filesystem::path& run)
@@ -71,7 +109,8 @@ void OcrPdf::borders(const cv::Mat& aligned, const cv::Mat& erase, const std::st
 }
 
 void OcrPdf::append(const cv::Mat& cleaned, const tables_to_json::Grid& grid,
-                    const CellTraces& cells, const std::string& status) {
+                    const CellTraces& cells, const std::string& status,
+                    const OrientationDetails& orientations) {
     const auto tables = ordered_tables(grid);
     const bool any_ocr = std::any_of(cells.begin(), cells.end(), [](const auto& entry) {
         return !entry.second.attempts.empty();
@@ -97,6 +136,8 @@ void OcrPdf::append(const cv::Mat& cleaned, const tables_to_json::Grid& grid,
                         else
                             draw_cell(cr, cell->bounds, id, label);
                     }
+                    if (view == OcrView::regions)
+                        draw_orientation(cr, orientations.at(table.group), grid.at(table.group));
                 }
             },
             notes);
@@ -104,8 +145,16 @@ void OcrPdf::append(const cv::Mat& cleaned, const tables_to_json::Grid& grid,
     draw(source_, OcrView::source, "Text source",
          {"Green: PDF   Blue: OCR   Orange: pale recovery   Gray: skipped   Red outline: PDF "
           "rejected"});
-    draw(regions_, OcrView::regions, "First-pass segmentation",
-         {"Blue: recognition rectangle and mode   Dashed gray: skipped cell"});
+    std::vector<std::string> notes{
+        "Blue: table and first reading crop   Dashed gray: skipped cell",
+        "Votes (CW): green + support, red - dissent, gray abstain or ? no consensus"};
+    for (size_t t = 0; t < tables.size(); ++t) {
+        const auto& d = orientations.at(tables[t].group).record.decision;
+        auto caption = "T" + std::to_string(t + 1) + "  " + orientation_status(d);
+        if (d.correction) caption += " " + std::to_string(static_cast<int>(*d.correction)) + " CW";
+        notes.push_back(caption + "  " + std::string(d.reason));
+    }
+    draw(regions_, OcrView::regions, "First-pass segmentation and orientation", notes);
     artifacts_.append(
         cleaned, page + " - artifact retries: blue crop, red stroke evidence", [&](cairo_t* cr) {
             constexpr double scale = pdf::points_per_pixel(pdf::default_dpi);

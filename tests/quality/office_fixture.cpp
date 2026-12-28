@@ -1,7 +1,5 @@
 #include "office_fixture.h"
-#include "pdf/raster_writer.h"
-#include <nlohmann/json.hpp>
-#include <fstream>
+#include "fixture_writer.h"
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -81,9 +79,7 @@ void scan(cairo_t* page, bool partial) {
 }
 
 void draw(const std::filesystem::path& path, bool ruled) {
-    Surface pdf(cairo_pdf_surface_create(path.c_str(), width, height), cairo_surface_destroy);
-    cairo_pdf_surface_set_metadata(pdf.get(), CAIRO_PDF_METADATA_CREATE_DATE,
-                                   "2000-01-01T00:00:00Z");
+    auto pdf = fixture_pdf(path, width, height);
     Context context(cairo_create(pdf.get()), cairo_destroy);
     auto* cr = context.get();
     if (ruled) {
@@ -114,14 +110,6 @@ void draw(const std::filesystem::path& path, bool ruled) {
     cairo_surface_finish(pdf.get());
     parsing::pdf::check_cairo(cairo_surface_status(pdf.get()));
 }
-
-void save(const std::filesystem::path& path, const json& labels) {
-    std::ofstream out;
-    out.exceptions(std::ios::failbit | std::ios::badbit);
-    out.open(path);
-    out << labels.dump(2) << '\n';
-    out.close();
-}
 } // namespace
 
 void write_office_fixture(const std::filesystem::path& directory) {
@@ -130,11 +118,11 @@ void write_office_fixture(const std::filesystem::path& directory) {
     draw(directory / "ruled.pdf", true);
     draw(directory / "borderless.pdf", false);
     json labels = json::array({{{"page", 1}, {"table", rows}}});
-    save(directory / "borderless.json", labels);
+    save_labels(directory / "borderless.json", labels);
     labels.push_back({{"page", 1}, {"table", footer}});
     for (int page : {2, 3, 4}) labels.push_back({{"page", page}, {"table", rows}});
-    save(directory / "retained.json", labels);
+    save_labels(directory / "retained.json", labels);
     for (auto& table : labels) table["page"] = table.at("page").get<int>() + 1;
-    save(directory / "source.json", labels);
+    save_labels(directory / "source.json", labels);
 }
 } // namespace quality

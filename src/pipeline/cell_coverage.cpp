@@ -3,6 +3,7 @@
 #include "pdf/coordinates.h"
 #include <opencv2/imgproc.hpp>
 #include <algorithm>
+#include <limits>
 
 namespace parsing::process_pdf {
 size_t TableCoverage::count(Coverage state) const {
@@ -37,10 +38,11 @@ bool has_detached_sign(const cv::Mat& uncovered, const cv::Rect& text) {
     }
     return false;
 }
-} // namespace
 
-CellCoverage assess_cell(const tables_to_json::GridCell& cell, const cv::Mat& gray,
-                         const cv::Mat& binary, bool adaptive) {
+enum class Frame { uncorrected, upright };
+
+CellCoverage check_coverage(const tables_to_json::GridCell& cell, const cv::Mat& gray,
+                            const cv::Mat& binary, bool adaptive, Frame frame) {
     constexpr int ink_threshold = 225;
     constexpr double max_word_to_cell_ratio = 2.0;
     constexpr double min_inside_fraction = 0.9;
@@ -89,7 +91,8 @@ CellCoverage assess_cell(const tables_to_json::GridCell& cell, const cv::Mat& gr
     ink.setTo(0, covered);
     const int missing = cv::countNonZero(ink);
     if (missing > max_missing_ink_fraction * total) return {Coverage::incomplete, "uncoveredInk"};
-    if (missing && has_detached_sign(ink, text)) return {Coverage::incomplete, "detachedSign"};
+    if (frame == Frame::upright && missing && has_detached_sign(ink, text))
+        return {Coverage::incomplete, "detachedSign"};
 
     // Passing the original ink test does not rule out a malformed string or
     // a small word hidden under a larger one. Check only this cell's words.
@@ -103,16 +106,99 @@ CellCoverage assess_cell(const tables_to_json::GridCell& cell, const cv::Mat& gr
     return {Coverage::reliable_native, "covered", true};
 }
 
-std::vector<TableCoverage> assess_tables(const GridSelection& geometry, const cv::Mat& gray) {
+// If all supporters cross a common row or column, they could be a single
+// rotated heading. Use physical interiors even when logical indexing failed.
+struct Positions {
+    int left = 0, top = 0;
+    int right = std::numeric_limits<int>::max(), bottom = std::numeric_limits<int>::max();
+
+    void include(cv::Rect box) {
+        left = std::max(left, box.x);
+        right = std::min(right, box.br().x);
+        top = std::max(top, box.y);
+        bottom = std::min(bottom, box.br().y);
+    }
+
+    bool distributed() const { return left >= right && top >= bottom; }
+};
+} // namespace
+
+CellCoverage assess_cell(const tables_to_json::GridCell& cell, const cv::Mat& gray,
+                         const cv::Mat& binary, bool adaptive) {
+    return check_coverage(cell, gray, binary, adaptive, Frame::upright);
+}
+
+NativeOrientation native_orientation(const std::vector<tables_to_json::GridCell>& group,
+                                     const cv::Mat& gray, const cv::Mat& binary, bool adaptive,
+                                     std::vector<NativeSample>* samples) {
+    constexpr double min_agreement = 0.75;
+    NativeOrientation result;
+    std::array<Positions, 4> positions{};
+    bool has_direction = false, conflict = false;
+    if (samples) samples->clear();
+    for (size_t i = 0; i < group.size(); ++i) {
+        const auto& cell = group[i];
+        if (cell.words.empty()) continue;
+        ++result.mapped_cells;
+        if (samples) samples->push_back({i, std::nullopt});
+        std::optional<image::QuarterTurn> direction;
+        for (const auto& word : cell.words) {
+            if (!word.native_correction) continue;
+            has_direction = true;
+            if (direction && direction != word.native_correction) {
+                conflict = true;
+                direction.reset();
+                break;
+            }
+            direction = word.native_correction;
+        }
+        if (!direction) continue;
+        const auto index = static_cast<size_t>(*direction) / 90;
+        if (index >= result.votes.size() || static_cast<int>(*direction) % 90 != 0) continue;
+        if (check_coverage(cell, gray, binary, adaptive, Frame::uncorrected).state !=
+            Coverage::reliable_native)
+            continue;
+        if (samples) samples->back().correction = direction;
+        ++result.reliable_cells;
+        ++result.votes[index];
+        positions[index].include(cell.interior);
+    }
+    const auto best = std::max_element(result.votes.begin(), result.votes.end());
+    const auto winner = best - result.votes.begin();
+    if (!result.mapped_cells)
+        result.reason = "noNativeWords";
+    else if (!has_direction)
+        result.reason = "noDirection";
+    else if (!result.reliable_cells)
+        result.reason = conflict ? "conflictingDirections" : "invalidNativeCoverage";
+    else if (*best < min_agreement * result.reliable_cells)
+        result.reason = "conflictingDirections";
+    else if (*best < min_native_support)
+        result.reason = "insufficientSupport";
+    else if (!positions[winner].distributed())
+        result.reason = "concentratedSupport";
+    else {
+        result.correction = static_cast<image::QuarterTurn>(90 * winner);
+        result.reason = "nativeConsensus";
+    }
+    return result;
+}
+
+std::vector<TableCoverage> assess_tables(const GridSelection& geometry, const cv::Mat& gray,
+                                         const std::vector<tables_to_json::TableFrame>& frames) {
     std::vector<TableCoverage> tables;
+    auto next = frames.begin();
     for (size_t group = 0; group < geometry.grid.size(); ++group) {
-        const auto& cells = geometry.grid[group];
-        if (cells.empty()) continue;
+        if (geometry.grid[group].empty()) continue;
+        const auto* frame = next != frames.end() && next->group == group ? &*next++ : nullptr;
+        const auto& cells = frame ? frame->cells : geometry.grid[group];
         tables.push_back({group, {}});
         auto& decisions = tables.back().cells;
         decisions.reserve(cells.size());
         for (const auto& cell : cells)
-            decisions.push_back(assess_cell(cell, gray, geometry.binary, geometry.adaptive));
+            decisions.push_back(assess_cell(cell, frame ? frame->gray : gray,
+                                            frame ? frame->binary : geometry.binary,
+                                            geometry.adaptive));
     }
     return tables;
 }

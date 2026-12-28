@@ -3,6 +3,7 @@
 #include "ocr/border_cleanup.h"
 #include "ocr/artifact_retry.h"
 #include "ocr/column_profile.h"
+#include "ocr/orientation_probe.h"
 #include "ocr/tesseract_utils.h"
 #include <opencv2/imgproc.hpp>
 #include <tesseract/resultiterator.h>
@@ -312,6 +313,21 @@ recognize_regions(const cv::Mat& cleaned, const std::vector<CellRegion>& cells, 
     return words;
 }
 } // namespace
+
+std::optional<Candidate> detail::read_probe(const cv::Mat& pixels, WorkerOcr& worker,
+                                            int image_dpi) {
+    auto layout = analyze_cell(pixels, image_dpi);
+    if (!layout) return std::nullopt;
+    OcrStateGuard state(worker.engine());
+    set_image(state.api, pixels, image_dpi);
+    // The sample already has a white border. Keep even faint marks outside the layout box.
+    auto result = read_region(state.api, {{}, pixels.size()}, layout->mode, Preparation::Gray, {},
+                              1, ConfidenceCheck::None);
+    // Score all visible ink, including detached marks, not just likely body glyphs.
+    layout->content = layout->text;
+    evaluate(result, *layout, image_dpi);
+    return result;
+}
 
 std::vector<tables_to_json::Word> recognize_cells(const cv::Mat& cleaned, const cv::Mat& gray,
                                                   const std::vector<CellRegion>& cells,

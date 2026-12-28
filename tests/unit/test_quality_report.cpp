@@ -117,4 +117,65 @@ TEST(QualityReport, SumsSourceCountersSeparatelyFromRaggedExportAndRetainedIndic
         EXPECT_EQ(report.at(key), count);
     }
 }
+TEST(QualityReport, ScoresPhysicalGroupsNotExportOrderAndSeparatesControlsAndMissingTables) {
+    using Turn = parsing::image::QuarterTurn;
+    ProcessingResult result(3);
+    result[1].kept = result[2].kept = true;
+    std::vector<PageMetrics> pages(3);
+    detail::TableOrientation native, ocr, unknown;
+    native.method = detail::OrientationMethod::native;
+    native.correction = Turn::identity;
+    ocr.correction = Turn::half;
+    ocr.probe_calls = 16;
+    pages[1].orientations = {{7, {0, 100, 40, 50}, ocr, 2.5}, {5, {0, 0, 40, 50}, native, 1}};
+    pages[1].probe_calls = 16;
+    pages[2].orientations = {{1, {0, 0, 40, 50}, unknown, 3},
+                             {2, {0, 100, 40, 50}, unknown, 0},
+                             {3, {100, 0, 40, 50}, ocr, 1},
+                             {4, {200, 0, 40, 50}, unknown, 0}};
+    pages[2].probe_calls = 16;
+    const auto labels = Json::parse(R"([
+      {"sourcePage":1,"id":"a","center":[20,25],"informative":true,"correctionCW":90},
+      {"sourcePage":2,"id":"a","center":[20,25],"informative":true,"correctionCW":0},
+      {"sourcePage":2,"id":"b","center":[20,125],"informative":true,"correctionCW":180},
+      {"sourcePage":3,"id":"a","center":[20,25],"informative":true,"correctionCW":270},
+      {"sourcePage":3,"id":"c","center":[20,125],"informative":false,"correctionCW":0},
+      {"sourcePage":3,"id":"d","center":[120,25],"informative":true,"correctionCW":0}])");
+    const auto report = quality::make_report(result, pages, 2, 10, &labels);
+    const auto& page = report.at("pages").at(1);
+    EXPECT_EQ(page.at("orientationMs"), 3.5);
+    EXPECT_EQ(page.at("probeCalls"), 16);
+    EXPECT_EQ(page.at("uprightTables"), 1);
+    EXPECT_EQ(page.at("orientations").at(0).at("group"), 7);
+    EXPECT_EQ(report.at("orientationMs"), 7.5);
+    EXPECT_EQ(report.at("nativeDecisions"), 1);
+    EXPECT_EQ(report.at("correctedTables"), 2);
+    EXPECT_EQ(report.at("undeterminedTables"), 3);
+    EXPECT_EQ(report.at("probeCalls"), 32);
+    EXPECT_EQ(report.at("ocrCalls"), 0);
+    const auto& score = report.at("orientationQuality");
+    EXPECT_EQ(score.at("missingTables"), 1);
+    EXPECT_EQ(score.at("extraTables"), 1);
+    EXPECT_EQ(score.at("ambiguous").at("undetermined"), 1);
+    EXPECT_EQ(score.at("informative").at("expected"), 5);
+    EXPECT_EQ(score.at("informative").at("accuracy"), 0.4);
+    EXPECT_EQ(score.at("informative").at("undeterminedRate"), 0.25);
+    EXPECT_EQ(score.at("falseRotationRate"), 0.5);
+    EXPECT_DOUBLE_EQ(score.at("correctionRate").get<double>(), 1. / 3);
+    EXPECT_EQ(score.at("byCorrectionCW").at("180").at("correct"), 1);
+}
+
+TEST(QualityReport, DoesNotInferLabelsOrDivideByEmptySets) {
+    const auto plain = quality::make_report({}, {}, 1, 0);
+    EXPECT_FALSE(plain.contains("orientationQuality"));
+    EXPECT_EQ(plain.at("orientationMs"), 0);
+    const auto empty = Json::array();
+    const auto score = quality::make_report({}, {}, 1, 0, &empty).at("orientationQuality");
+    EXPECT_EQ(score.at("informative").at("accuracy"), nullptr);
+    EXPECT_EQ(score.at("informative").at("undeterminedRate"), nullptr);
+    EXPECT_EQ(score.at("falseRotationRate"), nullptr);
+    EXPECT_EQ(score.at("correctionRate"), nullptr);
+    const auto malformed = Json::array({{{"sourcePage", 1}, {"id", "a"}}});
+    EXPECT_THROW((void)quality::make_report({}, {}, 1, 0, &malformed), std::exception);
+}
 } // namespace

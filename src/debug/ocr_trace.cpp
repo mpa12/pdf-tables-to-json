@@ -27,6 +27,7 @@ std::optional<double> Attempt::confidence() const {
 }
 
 std::string Attempt::display_text() const {
+    if (upright_text) return *upright_text;
     // Candidate::text joins words with spaces for selection. Use the exporter's
     // line grouping on the unfiltered word boxes for the visual reconstruction.
     std::vector<tables_to_json::Word> line_words;

@@ -37,6 +37,8 @@ struct Attempt {
     bool doubtful, below_confidence;
     RetryReason reason;
     std::vector<Word> words;
+    // Preserve reading order when the observer needs page-space word boxes.
+    std::optional<std::string> upright_text;
 
     Attempt(const text_layer_pdf::Candidate& candidate, cv::Point origin, RetryReason why);
     [[nodiscard]] std::optional<double> confidence() const;

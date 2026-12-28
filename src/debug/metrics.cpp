@@ -23,6 +23,32 @@ const char* coverage_name(Coverage state) {
     throw std::logic_error("Unknown coverage decision");
 }
 
+const char* orientation_status(const process_pdf::detail::TableOrientation& decision) {
+    if (!decision.correction) return "undetermined";
+    return *decision.correction == image::QuarterTurn::identity ? "upright" : "corrected";
+}
+
+Json orientation_record(const process_pdf::OrientationMetrics& record) {
+    using Method = process_pdf::detail::OrientationMethod;
+    const auto& d = record.decision;
+    const auto& b = record.bounds;
+    return {{"group", record.group},
+            {"boundsPt", {{"x", b.x}, {"y", b.y}, {"width", b.width}, {"height", b.height}}},
+            {"method", d.method == Method::native ? "native"
+                       : d.method == Method::ocr  ? "ocr"
+                                                  : "skipped"},
+            {"status", orientation_status(d)},
+            {"correctionCW", d.correction ? Json(*d.correction) : Json(nullptr)},
+            {"reason", d.reason},
+            {"samples", d.samples},
+            {"votes", d.votes},
+            {"reliableVotes", d.reliable_votes},
+            {"abstentions", d.samples - d.reliable_votes},
+            {"agreement", d.agreement},
+            {"probeCalls", d.probe_calls},
+            {"elapsedMs", record.milliseconds}};
+}
+
 namespace {
 Json word_evidence(const process_pdf::WordEvidence& words) {
     const auto quality = words.quality();
@@ -55,7 +81,23 @@ Json counts(const process_pdf::PageResult& result, const process_pdf::PageMetric
     for (const auto& table : result.tables)
         for (const auto& row : table) exported_cells += row.size();
     const auto attempted = page.ocr_calls - page.ocr_retries;
-    return {{"detectedCells", page.detected_cells},
+    size_t native = 0, corrected = 0, upright = 0;
+    for (const auto& record : page.orientations) {
+        const auto& d = record.decision;
+        if (!d.correction) continue;
+        native += d.method == process_pdf::detail::OrientationMethod::native;
+        if (*d.correction == image::QuarterTurn::identity)
+            ++upright;
+        else
+            ++corrected;
+    }
+    return {{"orientationTables", page.orientations.size()},
+            {"uprightTables", upright},
+            {"correctedTables", corrected},
+            {"undeterminedTables", page.orientations.size() - upright - corrected},
+            {"nativeDecisions", native},
+            {"probeCalls", page.probe_calls},
+            {"detectedCells", page.detected_cells},
             {"exportedTables", result.tables.size()},
             {"exportedCells", exported_cells},
             {"mappedWords", page.mapped_words},

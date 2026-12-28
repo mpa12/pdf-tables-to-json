@@ -99,6 +99,7 @@ void try_borderless(DocumentReader& reader, int index, cv::Size2d extent, GridSe
     geometry.kept = true;
     geometry.decision.borderless = true;
 }
+} // namespace
 
 // Coverage needs clean interiors even when no cell will go through OCR.
 void erase_borders(GridSelection& geometry, cv::Mat& gray, PageMetrics* metrics,
@@ -115,6 +116,7 @@ void erase_borders(GridSelection& geometry, cv::Mat& gray, PageMetrics* metrics,
     gray.setTo(255, erase);
 }
 
+namespace {
 void record_native_cells(const tables_to_json::Grid& grid, PageMetrics* metrics,
                          debug::CellTraces* traces) {
     if (!metrics && !traces) return;
@@ -144,14 +146,55 @@ void record_native_cells(const tables_to_json::Grid& grid, PageMetrics* metrics,
     }
 }
 
+using tables_to_json::TableFrame;
+using Group = std::vector<tables_to_json::GridCell>;
+
+std::vector<TableFrame> orient_tables(const GridSelection& geometry, const cv::Mat& gray,
+                                      text_layer_pdf::WorkerOcr& worker, PageMetrics* metrics,
+                                      debug::PageObserver* observer) {
+    using Clock = std::chrono::steady_clock;
+    std::vector<TableFrame> frames;
+    for (size_t g = 0; g < geometry.grid.size(); ++g) {
+        const auto& group = geometry.grid[g];
+        if (group.empty()) continue;
+        const auto start = metrics || observer ? Clock::now() : Clock::time_point{};
+        OrientationTrace trace;
+        TableOrientation decision;
+        // Even unanimous support could not decide these tables. In particular,
+        // do not start an OCR engine just to probe a small native-only grid.
+        if (group.size() < std::min(min_native_support, min_ocr_votes)) {
+            decision.method = OrientationMethod::skipped;
+            decision.reason = trace.native_reason = "insufficientCells";
+        } else {
+            decision = table_orientation(group, gray, geometry.binary, geometry.adaptive, worker,
+                                         observer ? &trace : nullptr);
+        }
+        if (metrics || observer) {
+            const std::chrono::duration<double, std::milli> elapsed = Clock::now() - start;
+            cv::Rect2d bounds;
+            for (const auto& cell : group) bounds |= cell.bounds;
+            const OrientationMetrics record{g, bounds, decision, elapsed.count()};
+            if (metrics) {
+                metrics->orientations.push_back(record);
+                metrics->probe_calls += decision.probe_calls;
+            }
+            if (observer) observer->orientation_decided(record, trace, group);
+        }
+        if (decision.correction && *decision.correction != image::QuarterTurn::identity)
+            frames.push_back(tables_to_json::rotate_table(geometry.grid, g, geometry.binary, gray,
+                                                          *decision.correction, pdf::default_dpi));
+    }
+    return frames;
+}
+
 // Apply the assessment once. Only unresolved tables need column evidence or OCR jobs.
-bool route_table(std::vector<tables_to_json::GridCell>& group, const TableCoverage& table,
+bool route_table(Group& group, const Group& physical, const TableCoverage& table,
                  PageMetrics* metrics, debug::CellTraces* traces) {
     bool needs_ocr = false;
     for (size_t i = 0; i < group.size(); ++i) {
         auto& cell = group[i];
         const auto& decision = table.cells[i];
-        auto* trace = traces ? &(*traces)[&cell] : nullptr;
+        auto* trace = traces ? &(*traces)[&physical[i]] : nullptr;
         if (trace) {
             trace->coverage = decision;
             trace->mapped_words = cell.words.size();
@@ -175,13 +218,68 @@ bool route_table(std::vector<tables_to_json::GridCell>& group, const TableCovera
     return needs_ocr;
 }
 
-void read_cells(GridSelection& geometry, const cv::Mat& gray,
+using Regions = std::vector<text_layer_pdf::CellRegion>;
+
+void recognize(const cv::Mat& binary, const cv::Mat& gray, const Regions& regions,
+               text_layer_pdf::WorkerOcr& ocr, PageMetrics* metrics) {
+    if (regions.empty()) return;
+    text_layer_pdf::CellStats stats;
+    (void)text_layer_pdf::recognize_cells(binary, gray, regions, ocr, pdf::default_dpi,
+                                          metrics ? &stats : nullptr);
+    if (!metrics) return;
+    metrics->accepted_ocr_cells += stats.accepted_cells;
+    metrics->recognized_pale_cells += stats.recognized_pale_cells;
+    metrics->changed_retry_cells += stats.changed_retry_cells;
+    metrics->ocr_calls += stats.calls;
+    metrics->ocr_retries += stats.retries;
+    metrics->retried_cells += stats.retried_cells;
+    metrics->skipped_empty += regions.size() - (stats.calls - stats.retries);
+}
+
+// Keep the working words upright for export. The observer instead sees the
+// original cell addresses and the aligned page coordinates of the final reading.
+void restore_diagnostics(const TableFrame& frame, GridSelection& geometry,
+                         debug::CellTraces& traces) {
+    auto& group = geometry.grid[frame.group];
+    for (size_t i = 0; i < group.size(); ++i) {
+        const auto& local = frame.cells[i];
+        auto& cell = group[i];
+        cell.ocr_bounds = frame.page_rect(local.ocr_bounds);
+        cell.words = local.words;
+        for (auto& word : cell.words) {
+            const auto box = frame.page_box(
+                {word.left, word.top, word.right - word.left, word.bottom - word.top});
+            word.left = box.x;
+            word.top = box.y;
+            word.right = box.br().x;
+            word.bottom = box.br().y;
+        }
+        auto& trace = traces.at(&cell);
+        if (trace.recovered ||
+            (geometry.adaptive &&
+             (!trace.attempts.empty() || trace.outcome == debug::Outcome::empty_layout))) {
+            image::turn_image(frame.binary(local.interior), image::inverse(frame.correction))
+                .copyTo(geometry.binary(cell.interior));
+        }
+        for (auto& attempt : trace.attempts) {
+            attempt.upright_text = attempt.display_text();
+            attempt.crop = frame.page_rect(attempt.crop);
+            for (auto& word : attempt.words) {
+                word.box = frame.page_rect(word.box);
+                for (auto& symbol : word.symbols) symbol = frame.page_rect(symbol);
+            }
+        }
+        if (trace.artifact)
+            for (auto& box : trace.artifact->evidence) box = frame.page_rect(box);
+    }
+}
+
+void read_cells(GridSelection& geometry, const cv::Mat& page_gray, std::vector<TableFrame>& frames,
                 const std::vector<TableCoverage>& coverage, text_layer_pdf::WorkerOcr& ocr,
                 const scan_artifacts::Correction& correction,
                 const std::vector<scan_artifacts::Band>& bands, PageMetrics* metrics,
                 debug::CellTraces* traces) {
     constexpr int binary_ink_threshold = 225;
-    auto& binary = geometry.binary;
     // Coarse rejection only. Correction uses inverse-mapped pixels in individual spans.
     std::vector<cv::Rect2d> aligned_bands;
     for (const auto& band : bands)
@@ -189,15 +287,22 @@ void read_cells(GridSelection& geometry, const cv::Mat& gray,
                                                    : cv::Rect2d(band.bounds));
     // The grid stays in place and map insertions keep profile addresses stable.
     std::map<std::pair<size_t, size_t>, text_layer_pdf::ColumnProfile> profiles;
-    std::vector<text_layer_pdf::CellRegion> regions;
+    Regions page_regions;
+    auto next = frames.begin();
     for (const auto& table : coverage) {
-        auto& group = geometry.grid[table.group];
-        if (!route_table(group, table, metrics, traces)) continue;
+        auto* frame = next != frames.end() && next->group == table.group ? &*next++ : nullptr;
+        auto& physical = geometry.grid[table.group];
+        auto& group = frame ? frame->cells : physical;
+        if (!route_table(group, physical, table, metrics, traces)) continue;
+        const auto& gray = frame ? frame->gray : page_gray;
+        auto& binary = frame ? frame->binary : geometry.binary;
+        Regions local_regions;
+        auto& regions = frame ? local_regions : page_regions;
         for (size_t i = 0; i < group.size(); ++i) {
             const auto state = table.cells[i].state;
             if (state == Coverage::confirmed_empty) continue;
             auto& cell = group[i];
-            auto* trace = traces ? &traces->at(&cell) : nullptr;
+            auto* trace = traces ? &traces->at(&physical[i]) : nullptr;
             const auto& range = cell.range;
             auto* profile = range && range->rowspan == 1 && range->colspan == 1
                                 ? &profiles[{table.group, range->column}]
@@ -230,34 +335,43 @@ void read_cells(GridSelection& geometry, const cv::Mat& gray,
             // can share the same border pixels and already have verified words.
             regions.push_back({region, pale, &cell.ocr_bounds, profile, range ? range->row : 0,
                                trace, &cell.words});
+            if (aligned_bands.empty()) continue;
+            const auto source = frame ? frame->page_rect(region) : region;
             if (std::any_of(aligned_bands.begin(), aligned_bands.end(),
-                            [&](const auto& box) { return !(box & cv::Rect2d(region)).empty(); }))
-                regions.back().corrected = correction.apply(gray, region, geometry.transform);
+                            [&](const auto& box) { return !(box & cv::Rect2d(source)).empty(); })) {
+                // Gain profiles live on the original render, not the turned table.
+                auto crop = correction.apply(page_gray, source, geometry.transform);
+                regions.back().corrected =
+                    frame ? image::turn_image(crop, frame->correction) : crop;
+            }
         }
+        if (frame) recognize(binary, gray, local_regions, ocr, metrics);
     }
-    if (regions.empty()) return;
-    text_layer_pdf::CellStats stats;
-    (void)text_layer_pdf::recognize_cells(binary, gray, regions, ocr, pdf::default_dpi,
-                                          metrics ? &stats : nullptr);
-    if (metrics) {
-        metrics->accepted_ocr_cells = stats.accepted_cells;
-        metrics->recognized_pale_cells = stats.recognized_pale_cells;
-        metrics->changed_retry_cells = stats.changed_retry_cells;
-        metrics->ocr_calls = stats.calls;
-        metrics->ocr_retries = stats.retries;
-        metrics->retried_cells = stats.retried_cells;
-        metrics->skipped_empty += regions.size() - (stats.calls - stats.retries);
-    }
+    recognize(geometry.binary, page_gray, page_regions, ocr, metrics);
+    // Only the observer needs a page-space snapshot. Delay writes to the page
+    // until all first passes have used their own prepared pixels.
+    if (traces)
+        for (const auto& frame : frames) restore_diagnostics(frame, geometry, *traces);
 }
 } // namespace
 
 std::vector<tables_to_json::Table> export_cells(tables_to_json::Grid& grid,
                                                 const debug::CellTraces& traces,
-                                                debug::PageObserver* observer) {
-    if (!observer) return tables_to_json::export_grid(std::move(grid));
+                                                debug::PageObserver* observer,
+                                                std::vector<TableFrame>* frames) {
     tables_to_json::ExportMap mapping;
-    auto tables = tables_to_json::export_grid(grid, mapping);
-    observer->cells_exported(grid, traces, mapping, tables);
+    std::vector<tables_to_json::Table> tables;
+    if (frames && !frames->empty()) {
+        tables = tables_to_json::export_with_frames(grid, *frames, observer ? &mapping : nullptr);
+        // Export consumed the upright words, not the observer's page-space copy.
+        if (observer)
+            for (const auto& frame : *frames)
+                for (auto& cell : grid[frame.group]) cell.words.clear();
+    } else {
+        if (!observer) return tables_to_json::export_grid(std::move(grid));
+        tables = tables_to_json::export_grid(grid, mapping);
+    }
+    if (observer) observer->cells_exported(grid, traces, mapping, tables);
     return tables;
 }
 
@@ -334,6 +448,7 @@ PageResult process_page(DocumentReader& reader, int index, text_layer_pdf::Worke
                 virtual_grid ? extent : cv::Size2d(geometry.binary.size()) / pixels_per_point);
         }
         debug::CellTraces traces;
+        std::vector<TableFrame> frames;
         if (virtual_grid || mode == TextMode::native) {
             record_native_cells(geometry.grid, metrics, observer ? &traces : nullptr);
             if (times) times->words = lap();
@@ -341,15 +456,16 @@ PageResult process_page(DocumentReader& reader, int index, text_layer_pdf::Worke
             if (times) times->words = lap();
             gray = geometry.aligned_source(gray);
             erase_borders(geometry, gray, metrics, observer);
-            auto coverage = assess_tables(geometry, gray);
+            frames = orient_tables(geometry, gray, ocr, metrics, observer);
+            auto coverage = assess_tables(geometry, gray, frames);
             if (times) times->coverage = lap();
-            read_cells(geometry, gray, coverage, ocr, correction, bands, metrics,
+            read_cells(geometry, gray, frames, coverage, ocr, correction, bands, metrics,
                        observer ? &traces : nullptr);
             if (metrics) metrics->coverage = std::move(coverage);
             if (times) times->reading = lap();
             if (observer) observer->cells_read(geometry.binary, geometry.grid, traces);
         }
-        result.tables = export_cells(geometry.grid, traces, observer);
+        result.tables = export_cells(geometry.grid, traces, observer, &frames);
         if (times) times->export_cells = lap();
     }
     if (metrics) {

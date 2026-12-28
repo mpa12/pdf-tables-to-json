@@ -1,6 +1,7 @@
 #pragma once
 #include "pdf/coordinates.h"
 #include "image/line_detection.h"
+#include "image/quarter_turn.h"
 #include <opencv2/core.hpp>
 #include <poppler/cpp/poppler-page.h>
 #include <cstddef>
@@ -15,6 +16,8 @@ namespace fs = std::filesystem;
 struct Word {
     double left, top, right, bottom;
     std::string text;
+    // Evidence about the original render, even when the box is mapped to a table frame.
+    std::optional<image::QuarterTurn> native_correction{};
 };
 struct TextLine {
     double center, height;

@@ -36,6 +36,13 @@ struct GridTrace {
 // logical range or recognition request. Never use iteration order as an ID.
 using CellTraces = std::unordered_map<const tables_to_json::GridCell*, CellTrace>;
 
+// Copy only the current page's evidence. Sample indices stay in physical grid order.
+struct OrientationDetail {
+    process_pdf::OrientationMetrics record;
+    process_pdf::detail::OrientationTrace trace;
+};
+using OrientationDetails = std::unordered_map<size_t, OrientationDetail>;
+
 // Called synchronously by the single tracing worker. All views expire on return.
 class PageObserver {
   public:
@@ -45,6 +52,11 @@ class PageObserver {
     // Only automatic mode on ruled tables calls borders_ready and cells_read.
     // Native mode and virtual grids go straight from grid_selected to cells_exported.
     virtual void borders_ready(const cv::Mat& aligned, const cv::Mat& erase) = 0;
+    // Once per nonempty ruled group in automatic mode, before any cell recovery.
+    // Sample indices refer to the original group in the aligned page frame.
+    virtual void orientation_decided(const process_pdf::OrientationMetrics&,
+                                     const process_pdf::detail::OrientationTrace&,
+                                     const std::vector<tables_to_json::GridCell>&) {}
     virtual void cells_read(const cv::Mat& cleaned, const tables_to_json::Grid& grid,
                             const CellTraces& cells) = 0;
     // The grid geometry and cell addresses survive export; the words have moved.

@@ -1,5 +1,6 @@
 #pragma once
 #include "tables/table_structure.h"
+#include "pipeline/table_orientation.h"
 #include <filesystem>
 #include <cstddef>
 #include <iosfwd>
@@ -56,6 +57,12 @@ struct GridDecision {
     std::string_view fallback; // Static reason; empty on success or when the shortcut is disabled.
     bool borderless = false;   // Accepted virtual cells, not a ruled grid.
 };
+struct OrientationMetrics {
+    size_t group;      // Physical grid group, not export order.
+    cv::Rect2d bounds; // Aligned page points, before any table correction.
+    detail::TableOrientation decision;
+    double milliseconds; // Decision only, included in the coverage stage.
+};
 struct PageMetrics {
     TextMode text_mode = TextMode::automatic;
     GridDecision grid_decision;
@@ -77,10 +84,12 @@ struct PageMetrics {
     size_t recognized_pale_cells = 0; // Accepted pale OCR, including adaptive regions.
     size_t changed_retry_cells = 0;
     // Native mode or virtual cells. Neither count proves that the cell has missing content.
-    size_t no_mapped_words = 0;                  // Cells without a usable PDF word box.
-    size_t replacement_cells = 0;                // Cells containing U+FFFD, preserved as supplied.
-    std::optional<TextLayerEvidence> text_layer; // Unset when no PDF words were read for analysis.
-    std::vector<TableCoverage> coverage;         // Automatic mode only, before OCR or export.
+    size_t no_mapped_words = 0;                   // Cells without a usable PDF word box.
+    size_t replacement_cells = 0;                 // Cells containing U+FFFD, preserved as supplied.
+    std::optional<TextLayerEvidence> text_layer;  // Unset when no PDF words were read for analysis.
+    std::vector<TableCoverage> coverage;          // Automatic mode only, before OCR or export.
+    std::vector<OrientationMetrics> orientations; // Same physical groups as coverage.
+    size_t probe_calls = 0; // Excluded from ocr_calls and all cell/retry counts.
 };
 // Optional diagnostics, indexed by source page. Never serialized by write_result.
 [[nodiscard]] ProcessingResult measure_pdf(const fs::path& input, size_t workers,

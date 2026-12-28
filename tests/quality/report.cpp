@@ -37,9 +37,11 @@ Json components(const PageMetrics& page) {
 } // namespace
 
 Json make_report(const parsing::process_pdf::ProcessingResult& result,
-                 const std::vector<PageMetrics>& pages, size_t workers, double total_ms) {
+                 const std::vector<PageMetrics>& pages, size_t workers, double total_ms,
+                 const Json* orientation_labels) {
     if (pages.size() != result.size()) throw std::logic_error("Mismatched source page counts");
     parsing::debug::MetricTotals totals;
+    double orientation_ms = 0;
     auto details = Json::array();
     for (size_t i = 0; i < pages.size(); ++i) {
         const auto& page = pages[i];
@@ -47,6 +49,14 @@ Json make_report(const parsing::process_pdf::ProcessingResult& result,
         if (!result[i].kept) detail["gridMethod"] = nullptr;
         detail["components"] = components(page);
         detail["ms"] = page.milliseconds;
+        auto& orientations = detail["orientations"] = Json::array();
+        double elapsed = 0;
+        for (const auto& record : page.orientations) {
+            elapsed += record.milliseconds;
+            orientations.push_back(parsing::debug::orientation_record(record));
+        }
+        detail["orientationMs"] = elapsed;
+        orientation_ms += elapsed;
         const auto& times = page.stage_ms;
         detail["stageMs"] = {{"render", times.render},   {"grid", times.grid},
                              {"words", times.words},     {"coverage", times.coverage},
@@ -57,6 +67,9 @@ Json make_report(const parsing::process_pdf::ProcessingResult& result,
     std::ostringstream out;
     write_result(out, result);
     report["workers"] = workers;
+    report["orientationMs"] = orientation_ms;
+    if (orientation_labels)
+        report["orientationQuality"] = score_orientations(pages, *orientation_labels);
     report["totalMs"] = total_ms;
     report["pages"] = std::move(details);
     report["result"] = Json::parse(out.str());

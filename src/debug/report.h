@@ -14,6 +14,7 @@ struct PageInfo {
     double rotation;
     tables_to_json::GroupConfidence confidence;
     std::vector<scan_artifacts::Band> artifacts{};
+    OrientationDetails orientations{};
 };
 
 // Own both temporary streams from preflight onward. Only the single tracing

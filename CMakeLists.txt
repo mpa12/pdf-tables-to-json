@@ -26,6 +26,9 @@ target_include_directories(parsing_io PUBLIC src)
 add_library(line_detection src/image/line_detection.cpp)
 target_include_directories(line_detection PUBLIC src src/image)
 target_link_libraries(line_detection PUBLIC PkgConfig::OPENCV)
+add_library(quarter_turn src/image/quarter_turn.cpp)
+target_include_directories(quarter_turn PUBLIC src)
+target_link_libraries(quarter_turn PUBLIC PkgConfig::OPENCV)
 add_library(pdf_render src/pdf/render.cpp)
 target_include_directories(pdf_render PUBLIC src)
 target_link_libraries(pdf_render PUBLIC PkgConfig::OPENCV PkgConfig::POPPLER)
@@ -51,10 +54,13 @@ endforeach()
 foreach(name rotate_pdf red_lines_pdf detect_tables_pdf)
     target_link_libraries(${name}_core PUBLIC line_detection)
 endforeach()
-add_tool(pdf_extract_tables_from_text_layer tables_to_json tables src/tables/rule_repair.cpp src/tables/table_structure.cpp)
-target_link_libraries(tables_to_json_core PUBLIC line_detection pdf_render)
+add_tool(pdf_extract_tables_from_text_layer tables_to_json tables src/tables/rule_repair.cpp
+    src/tables/table_structure.cpp src/tables/table_rotation.cpp)
+target_link_libraries(tables_to_json_core PUBLIC line_detection quarter_turn pdf_render)
 add_library(cell_recognition src/ocr/cell_recognition.cpp src/ocr/border_cleanup.cpp src/debug/ocr_trace.cpp
-    src/ocr/artifact_retry.cpp src/ocr/cell_layout.cpp src/ocr/cell_quality.cpp src/ocr/column_profile.cpp src/ocr/tesseract_utils.cpp)
+    src/ocr/artifact_retry.cpp src/ocr/cell_layout.cpp src/ocr/cell_quality.cpp src/ocr/column_profile.cpp
+    src/ocr/orientation_samples.cpp src/ocr/text_axis.cpp src/ocr/orientation_probe.cpp
+    src/ocr/tesseract_utils.cpp)
 target_include_directories(cell_recognition PUBLIC src)
 target_link_libraries(cell_recognition PUBLIC tables_to_json_core PkgConfig::OCR)
 add_tool(pdf_add_text_layer text_layer_pdf ocr)
@@ -66,6 +72,7 @@ add_tool(pdf_extract_tables_debug process_pdf_debug pipeline src/debug/trace_pdf
 target_link_libraries(process_pdf_debug_core PUBLIC process_pdf_core PRIVATE raster_writer)
 add_tool(pdf_extract_tables process_pdf pipeline src/pipeline/page_processing.cpp
     src/pipeline/grid_selection.cpp src/pipeline/text_layer_analysis.cpp src/pipeline/cell_coverage.cpp
+    src/pipeline/table_orientation.cpp
     src/image/binarization.cpp src/image/scan_artifacts.cpp src/image/scan_correction.cpp
     src/debug/metrics.cpp src/tables/borderless.cpp)
 target_compile_definitions(pdf_extract_tables PRIVATE PDF_TOOLS_VERSION="${PROJECT_VERSION}")

@@ -1,4 +1,5 @@
 #include "tables/pdf_extract_tables_from_text_layer.h"
+#include "tables/table_rotation.h"
 #include "pdf/coordinates.h"
 #include "pdf/render.h"
 #include "io/files.h"
@@ -10,6 +11,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <stdexcept>
 #include <tuple>
 #include <utility>
 
@@ -422,7 +424,21 @@ void assign_words(Grid& groups, const std::vector<Word>& words, ExtractionStats*
 }
 
 namespace {
-std::vector<Table> export_grid_impl(Grid& groups, ExportMap* mapping) {
+struct GroupEdges {
+    std::vector<double> xs, ys;
+};
+
+GroupEdges group_edges(const std::vector<GridCell>& group) {
+    std::vector<double> xs, ys;
+    for (const auto& cell : group) {
+        xs.insert(xs.end(), {cell.bounds.x, cell.bounds.x + cell.bounds.width});
+        ys.insert(ys.end(), {cell.bounds.y, cell.bounds.y + cell.bounds.height});
+    }
+    return {grid_edges(std::move(xs)), grid_edges(std::move(ys))};
+}
+
+std::vector<Table> export_grid_impl(Grid& groups, ExportMap* mapping,
+                                    const std::vector<TableFrame*>& frames = {}) {
     struct Entry {
         cv::Point2d origin;
         Table table;
@@ -431,17 +447,15 @@ std::vector<Table> export_grid_impl(Grid& groups, ExportMap* mapping) {
     std::vector<Entry> ordered;
     ExportMap layouts;
     for (size_t g = 0; g < groups.size(); ++g) {
-        auto& group = groups[g];
-        if (group.empty()) continue;
-        std::vector<double> xs, ys;
-        for (const auto& cell : group) {
-            xs.insert(xs.end(), {cell.bounds.x, cell.bounds.x + cell.bounds.width});
-            ys.insert(ys.end(), {cell.bounds.y, cell.bounds.y + cell.bounds.height});
-        }
-        xs = grid_edges(std::move(xs));
-        ys = grid_edges(std::move(ys));
-        if (xs.size() < 2 || ys.size() < 2) continue;
-        std::vector<std::vector<GridCell*>> rows(ys.size() - 1);
+        if (groups[g].empty()) continue;
+        auto* frame = frames.empty() ? nullptr : frames[g];
+        auto& group = frame ? frame->cells : groups[g];
+        auto axes = group_edges(groups[g]);
+        // Match standalone page order, including averaging of near-coincident borders.
+        const cv::Point2d origin(axes.xs.front(), axes.ys.front());
+        if (frame) axes = group_edges(group);
+        if (axes.xs.size() < 2 || axes.ys.size() < 2) continue;
+        std::vector<std::vector<size_t>> rows(axes.ys.size() - 1);
         const auto nearest = [](const std::vector<double>& edges, double value) {
             return std::min_element(edges.begin(), edges.end(),
                                     [value](double a, double b) {
@@ -449,23 +463,24 @@ std::vector<Table> export_grid_impl(Grid& groups, ExportMap* mapping) {
                                     }) -
                    edges.begin();
         };
-        for (auto& cell : group) {
-            const size_t row = nearest(ys, cell.bounds.y);
-            if (row < rows.size()) rows[row].push_back(&cell);
+        for (size_t i = 0; i < group.size(); ++i) {
+            const size_t row = nearest(axes.ys, group[i].bounds.y);
+            if (row < rows.size()) rows[row].push_back(i);
         }
         Table table;
         if (mapping) layouts.push_back({g, {}});
         for (auto& cells : rows) {
             if (cells.empty()) continue;
-            std::sort(cells.begin(), cells.end(), [](const GridCell* a, const GridCell* b) {
-                return a->bounds.x < b->bounds.x;
-            });
-            if (mapping) layouts.back().rows.emplace_back(cells.begin(), cells.end());
-            std::vector<std::string> row;
-            for (auto* cell : cells) row.push_back(cell_text(std::move(cell->words)));
-            table.push_back(std::move(row));
+            std::sort(cells.begin(), cells.end(),
+                      [&](size_t a, size_t b) { return group[a].bounds.x < group[b].bounds.x; });
+            if (mapping) layouts.back().rows.emplace_back();
+            auto& row = table.emplace_back();
+            for (size_t i : cells) {
+                if (mapping) layouts.back().rows.back().push_back(&groups[g][i]);
+                row.push_back(cell_text(std::move(group[i].words)));
+            }
         }
-        ordered.push_back({{xs.front(), ys.front()}, std::move(table), ordered.size()});
+        ordered.push_back({origin, std::move(table), ordered.size()});
     }
     std::sort(ordered.begin(), ordered.end(), [](const auto& a, const auto& b) {
         return std::tie(a.origin.y, a.origin.x) < std::tie(b.origin.y, b.origin.x);
@@ -486,6 +501,19 @@ std::vector<Table> export_grid(Grid groups) {
 std::vector<Table> export_grid(Grid& groups, ExportMap& mapping) {
     mapping.clear();
     return export_grid_impl(groups, &mapping);
+}
+
+std::vector<Table> export_with_frames(Grid& source, std::vector<TableFrame>& frames,
+                                      ExportMap* mapping) {
+    std::vector<TableFrame*> by_group(source.size());
+    for (auto& frame : frames) {
+        if (frame.group >= source.size() || by_group[frame.group] ||
+            frame.cells.size() != source[frame.group].size())
+            throw std::invalid_argument("Table frame does not match the source grid");
+        by_group[frame.group] = &frame;
+    }
+    if (mapping) mapping->clear();
+    return export_grid_impl(source, mapping, by_group);
 }
 
 std::vector<Table> extract_page(poppler::page& page, ExtractionStats* stats, bool* has_text) {
@@ -510,14 +538,28 @@ bool keep_page_word(const Word& word, WordFilterCounts* dropped) {
     return true;
 }
 
+namespace {
+std::optional<image::QuarterTurn> native_correction(const poppler::text_box& box) {
+    // Poppler counts clockwise quarter turns in the rendered frame (including /Rotate).
+    // Vertical writing mode changes line direction without necessarily turning glyphs.
+    if (!box.has_font_info() || box.get_wmode() != poppler::text_box::horizontal_wmode)
+        return std::nullopt;
+    const int turns = box.rotation();
+    if (turns < 0 || turns > 3) return std::nullopt;
+    return image::inverse(static_cast<image::QuarterTurn>(90 * turns));
+}
+} // namespace
+
 std::vector<Word> page_words(poppler::page& page, WordFilterCounts* dropped) {
     std::vector<Word> words;
-    for (const auto& box : page.text_list()) {
+    for (const auto& box : page.text_list(poppler::page::text_list_include_font)) {
         const auto rect = box.bbox();
         const auto bytes = box.text().to_utf8();
         Word word{rect.left(), rect.top(), rect.right(), rect.bottom(),
                   std::string(bytes.begin(), bytes.end())};
-        if (keep_page_word(word, dropped)) words.push_back(std::move(word));
+        if (!keep_page_word(word, dropped)) continue;
+        word.native_correction = native_correction(box);
+        words.push_back(std::move(word));
     }
     return words;
 }

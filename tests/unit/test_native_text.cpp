@@ -308,4 +308,116 @@ TEST(NativeText, AllowsExactlyTenPercentClippingAndHalfOverlap) {
     EXPECT_EQ(clipped.state, Coverage::invalid_words);
     EXPECT_EQ(clipped.reason, "outsideCell");
 }
+
+using Turn = parsing::image::QuarterTurn;
+using parsing::process_pdf::detail::native_orientation;
+
+class NativeOrientation : public testing::Test {
+  protected:
+    cv::Mat page = cv::Mat(300, 720, CV_8U, cv::Scalar(255));
+    std::vector<GridCell> cells;
+
+    void add(int row, int column, std::optional<Turn> direction, int count = 1) {
+        const cv::Rect region(120 * column, 60 * row, 120, 60);
+        cells.push_back({{}, region, {}});
+        for (int i = 0; i < count; ++i) {
+            const cv::Rect box(region.x + 30 + 14 * i, region.y + 10, 12, 40);
+            page(box).setTo(0);
+            auto value = word(box);
+            value.native_correction = direction;
+            cells.back().words.push_back(value);
+        }
+    }
+
+    auto evidence() const { return native_orientation(cells, page, page, false); }
+};
+
+TEST_F(NativeOrientation, EmptyAndUnknownAreNotUprightVotes) {
+    EXPECT_FALSE(evidence().correction);
+    EXPECT_EQ(evidence().reason, "noNativeWords");
+    EXPECT_FALSE(word({1, 1, 10, 20}).native_correction);
+    for (int i = 0; i < 6; ++i) add(i / 3, i % 3, std::nullopt);
+    const auto result = evidence();
+    EXPECT_FALSE(result.correction);
+    EXPECT_EQ(result.reason, "noDirection");
+    EXPECT_EQ(result.reliable_cells, 0u);
+    EXPECT_EQ(result.votes[0], 0u);
+}
+
+TEST_F(NativeOrientation, RequiresFiveConsistentCellsAcrossBothAxes) {
+    for (int i = 0; i < 4; ++i) add(0, i, Turn::half, 6);
+    EXPECT_FALSE(evidence().correction);
+    EXPECT_EQ(evidence().reason, "insufficientSupport");
+    EXPECT_EQ(evidence().votes[2], 4u);
+    add(0, 4, Turn::half);
+    EXPECT_FALSE(evidence().correction);
+    EXPECT_EQ(evidence().reason, "concentratedSupport");
+    add(1, 0, Turn::half);
+    EXPECT_EQ(evidence().correction, Turn::half);
+}
+
+TEST_F(NativeOrientation, AMinorityVoteCannotSupplyTheMissingColumn) {
+    for (int i = 0; i < 5; ++i) add(i, 0, Turn::clockwise);
+    add(0, 1, Turn::identity);
+    const auto result = evidence();
+    EXPECT_EQ(result.mapped_cells, 6u);
+    EXPECT_EQ(result.reliable_cells, 6u);
+    EXPECT_FALSE(result.correction);
+    EXPECT_EQ(result.reason, "concentratedSupport");
+}
+
+TEST_F(NativeOrientation, RejectsMixedCellsAndConflictingTablesAtTheAgreementBoundary) {
+    for (int i = 0; i < 6; ++i) add(i / 3, i % 3, Turn::counterclockwise);
+    add(2, 0, Turn::clockwise, 6);
+    add(2, 1, Turn::clockwise);
+    add(2, 2, Turn::clockwise, 6);
+    cells.back().words.front().native_correction = Turn::identity;
+    const auto result = evidence();
+    EXPECT_EQ(result.correction, Turn::counterclockwise);
+    EXPECT_EQ(result.reliable_cells, 8u);
+    EXPECT_THAT(result.votes, testing::ElementsAre(0, 2, 0, 6));
+    cells.back().words.front().native_correction = Turn::clockwise;
+    EXPECT_FALSE(evidence().correction);
+    EXPECT_EQ(evidence().reason, "conflictingDirections");
+    for (int c = 0; c < 3; ++c) add(3, c, Turn::clockwise);
+    EXPECT_FALSE(evidence().correction);
+}
+
+TEST_F(NativeOrientation, VerboseVerticalHeaderCannotOutvoteUprightValues) {
+    add(0, 0, Turn::clockwise, 6);
+    for (int i = 0; i < 5; ++i) add(1 + i / 3, i % 3, Turn::identity);
+    const auto result = evidence();
+    EXPECT_EQ(result.correction, Turn::identity);
+    EXPECT_THAT(result.votes, testing::ElementsAre(5, 1, 0, 0));
+}
+
+TEST_F(NativeOrientation, DisplacedInvisibleAndInvalidWordsCannotVote) {
+    for (int i = 0; i < 6; ++i) add(i / 3, i % 3, Turn::half);
+    cells[0].words.front().text = "1\xc3";
+    cells[1].words.front().text = "1�";
+    cells[2].words.front().right = std::numeric_limits<double>::quiet_NaN();
+    cells[3].words.front() = cells[4].words.front(); // In another cell.
+    auto& displaced = cells[4].words.front();
+    displaced.left += 10;
+    displaced.right += 10;
+    page(cells[5].interior).setTo(255);
+    const auto result = evidence();
+    EXPECT_FALSE(result.correction);
+    EXPECT_EQ(result.reliable_cells, 0u);
+    EXPECT_EQ(result.reason, "invalidNativeCoverage");
+}
+
+TEST_F(NativeOrientation, IgnoresLeftSignOnlyForDirectionAndUsesAdaptiveInk) {
+    for (int i = 0; i < 6; ++i) {
+        add(i / 3, i % 3, Turn::clockwise);
+        const auto origin = cells.back().interior.tl();
+        page(cv::Rect(20, 25, 6, 3) + origin).setTo(0);
+    }
+    EXPECT_EQ(assess_cell(cells[0], page, page, false).reason, "detachedSign");
+    EXPECT_EQ(evidence().correction, Turn::clockwise);
+    const cv::Mat white(page.size(), CV_8U, cv::Scalar(255));
+    EXPECT_FALSE(native_orientation(cells, white, page, false).correction);
+    EXPECT_EQ(native_orientation(cells, white, page, true).correction, Turn::clockwise);
+    EXPECT_EQ(assess_cell(cells[0], page, page, false).reason, "detachedSign");
+}
 } // namespace

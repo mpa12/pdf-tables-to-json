@@ -136,6 +136,54 @@ Json cell_record(const OrderedTable& table, size_t i, const CellTrace& trace) {
         {"finalText", nullptr}};
 }
 
+const char* probe_reason(text_layer_pdf::ProbeReason reason) {
+    using Reason = text_layer_pdf::ProbeReason;
+    switch (reason) {
+    case Reason::Decisive:
+        return "decisive";
+    case Reason::Empty:
+        return "empty";
+    case Reason::Weak:
+        return "weak";
+    case Reason::Symmetric:
+        return "symmetric";
+    case Reason::Ambiguous:
+        return "ambiguous";
+    }
+    throw std::logic_error("Unknown orientation probe reason");
+}
+
+Json orientation_detail(const OrientationDetail& detail, const OrderedTable& table,
+                        const std::vector<GridCell>& group,
+                        const std::unordered_map<const GridCell*, size_t>& by_cell) {
+    using Axis = text_layer_pdf::TextAxis;
+    auto record = orientation_record(detail.record);
+    record["nativeReason"] = detail.trace.native_reason;
+    const auto sample = [&](size_t physical, std::optional<image::QuarterTurn> vote) -> Json {
+        const auto i = by_cell.at(&group.at(physical));
+        return {{"cellIndex", i},
+                {"cellId", cell_id(table, i)},
+                {"voteCW", vote ? Json(*vote) : Json(nullptr)}};
+    };
+    auto& native = record["nativeSamples"] = Json::array();
+    for (const auto& entry : detail.trace.native)
+        native.push_back(sample(entry.cell, entry.correction));
+    auto& probes = record["probes"] = Json::array();
+    for (const auto& [cell, probe] : detail.trace.probes) {
+        auto item = sample(cell.cell, probe.correction);
+        item["axis"] = cell.hint.axis == Axis::Horizontal ? "horizontal"
+                       : cell.hint.axis == Axis::Vertical ? "vertical"
+                                                          : "unknown";
+        item["crop"] = rectangle(cell.crop);
+        item["reason"] = probe_reason(probe.reason);
+        item["calls"] = probe.calls;
+        for (auto score : probe.scores)
+            item["scores"].push_back(score ? Json(*score) : Json(nullptr));
+        probes.push_back(std::move(item));
+    }
+    return record;
+}
+
 Json table_records(const PageInfo& page, const tables_to_json::Grid& grid, const CellTraces& cells,
                    const tables_to_json::ExportMap& mapping,
                    const std::vector<tables_to_json::Table>& tables, size_t offset) {
@@ -155,7 +203,12 @@ Json table_records(const PageInfo& page, const tables_to_json::Grid& grid, const
             by_cell.emplace(table.cells[i], i);
             details.push_back(cell_record(table, i, cells.at(table.cells[i])));
         }
+        Json orientation;
+        if (const auto it = page.orientations.find(table.group); it != page.orientations.end())
+            orientation = orientation_detail(it->second, table, grid.at(table.group), by_cell);
         records.push_back({{"id", "T" + std::to_string(t + 1)},
+                           {"group", table.group},
+                           {"orientation", std::move(orientation)},
                            {"exportIndex", nullptr},
                            {"rows", table.rows ? Json(table.rows) : Json(nullptr)},
                            {"columns", table.columns ? Json(table.columns) : Json(nullptr)},
