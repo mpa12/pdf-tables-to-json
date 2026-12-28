@@ -59,3 +59,19 @@ TEST(Denoise, RejectsInvalidOptions) {
         EXPECT_THROW(remove_noise(image, options.first, options.second), std::exception);
     }
 }
+
+TEST(Denoise, InPlaceGrayMatchesColorOnStridedInput) {
+    cv::Mat storage(90, 150, CV_8U, cv::Scalar(127));
+    auto page = storage(cv::Rect(5, 6, 117, 70));
+    page.setTo(255);
+    cv::rectangle(page, {12, 12, 40, 35}, 0, 3);
+    cv::rectangle(page, {21, 21, 4, 4}, 0, cv::FILLED);
+    page.at<uchar>(1, 1) = 0;
+    cv::Mat color, expected;
+    cv::cvtColor(page, color, cv::COLOR_GRAY2BGR);
+    cv::cvtColor(remove_noise(color), expected, cv::COLOR_BGR2GRAY);
+    remove_noise_in_place(page);
+    EXPECT_EQ(cv::norm(page, expected, cv::NORM_INF), 0);
+    EXPECT_EQ(storage.at<uchar>(7, 6), 255);
+    EXPECT_EQ(storage.at<uchar>(7, 4), 127);
+}

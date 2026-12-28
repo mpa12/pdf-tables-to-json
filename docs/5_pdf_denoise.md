@@ -1,15 +1,15 @@
-# Connected-component denoising
+# Remove isolated specks
 
 [Start here](0_start_here.md) · [Build and CLI conventions](1_build_and_usage.md)
 
 `pdf_denoise` removes small, isolated specks by painting them white. It leaves other pixels alone. Use it for documents with light backgrounds, not photos.
 
-## Usage and API
+Start with `pdf_denoise input.pdf` and open `output/denoise_docs/input.pdf`. Zoom in on decimal points and accents before increasing the area limit. A setting that removes dust can also turn `12.50` into `1250`.
+
+To try a larger area in a fresh working directory:
 
 ```sh
-./build/bin/pdf_denoise input.pdf
-# Alternative with explicit settings; use a fresh output location/workspace:
-./build/bin/pdf_denoise input.pdf 8 245
+pdf_denoise input.pdf 8 245
 ```
 
 | Positional option | Range | Default | Meaning |
@@ -19,39 +19,10 @@
 
 Count pixels at 300 DPI to measure area. Don’t use the speck’s diameter or the original scan resolution.
 
-Use a relative input path. The tool writes `output/denoise_docs/input.pdf` and never overwrites it. In [protocol mode](3_cli_json_protocol.md), the options are `maxArea` and `threshold`.
+## What changes
 
-Header: [`src/pdf/pdf_denoise.h`](../src/pdf/pdf_denoise.h).
+The threshold identifies foreground pixels. It does not turn the whole page black and white. The tool paints small isolated shapes white and leaves other pixels alone. A speck touching a letter, even diagonally, becomes part of that letter. Inside a small enclosed hole, a separate rule can remove an island larger than `max_area`.
 
-- `parsing::denoise_pdf::process_pdf(input, max_area = 4, threshold = 245)` writes the raster PDF.
-- `remove_noise(image, max_area = 4, threshold = 245)` returns a cleaned BGR copy.
-- `validate_options(max_area, threshold)` checks the same bounds used by the transform.
+The output is a raster PDF. Keep the original if you need searchable text. Fast extraction may skip denoising on clean grids. When it does denoise, it works on a black-and-white image, so the standalone color result may differ. Check 02–04 in the [trace](debugging.md#trace-files) to see what happened during extraction.
 
-## Algorithm
-
-1. Render each page in BGR at 300 DPI and calculate grayscale brightness.
-2. Mark pixels below the threshold as foreground. The threshold determines membership, not output color.
-3. Label components using eight-way connectivity, including diagonal contact.
-4. Remove components whose area is no greater than `max_area`.
-5. Apply an additional enclosed-cavity heuristic: isolated foreground islands inside small holes can be removed up to 64 pixels, provided they occupy no more than 15% of the enclosing hole area and the hole is no larger than 80×80 pixels.
-6. Paint selected components white in a copy of the original color image. All other pixels remain unchanged.
-
-The cavity rule ignores the usual area setting. It checks shapes, not letters. It does not apply the stricter threshold to an entire large table cell.
-
-## Limitations
-
-A high `max_area` can erase punctuation, accents and small characters. The tool keeps specks attached to text or lines because it sees them as part of the same shape. Gray or colored backgrounds can also join shapes and make white patches visible.
-
-The output keeps all pages in order. Rasterization rounds page dimensions and removes searchable text, vector objects, and interactive features.
-
-In `pdf_extract_tables`, denoising runs after contrast thresholding. If you run `pdf_denoise` on the original color PDF, it sees different pixels and may remove different marks.
-
-## Errors and tests
-
-Invalid option values, invalid input PDFs, processing failures, and output conflicts are reported as failures. Source files are not changed, and final output is published without overwrite.
-
-[`tests/unit/test_denoise.cpp`](../tests/unit/test_denoise.cpp) and [`tests/integration/test_pdf_denoise.cpp`](../tests/integration/test_pdf_denoise.cpp) cover component-area boundaries, diagonal connectivity, enclosed islands, color preservation, blank pages, validation, and PDF output behavior using generated inputs.
-
-```sh
-ctest --test-dir build -R '^pdf_denoise\.' --output-on-failure
-```
+See the [C++ header](../src/pdf/pdf_denoise.h) and [protocol options](3_cli_json_protocol.md#request) `maxArea` and `threshold`.

@@ -1,5 +1,6 @@
 #include "io/cli_protocol.h"
 #include "ocr/pdf_add_text_layer.h"
+#include <iostream>
 
 using namespace parsing::text_layer_pdf;
 

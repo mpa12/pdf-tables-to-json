@@ -54,7 +54,7 @@ TEST(TableDetection, PreservesThinFrameTopology) {
                            thin.size(), cv::INTER_LINEAR, cv::BORDER_CONSTANT, {255, 255, 255});
             cv::cvtColor(rotated, gray, cv::COLOR_BGR2GRAY);
             cv::threshold(gray, ink, 200, 255, cv::THRESH_BINARY_INV);
-            const auto closed = [](cv::Mat mask) {
+            const auto closed = [](const cv::Mat& mask) {
                 std::vector<std::vector<cv::Point>> contours;
                 std::vector<cv::Vec4i> hierarchy;
                 cv::findContours(mask, contours, hierarchy, cv::RETR_TREE, cv::CHAIN_APPROX_SIMPLE);

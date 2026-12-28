@@ -1,4 +1,8 @@
 #include "io/cli_protocol.h"
+#include "io/files.h"
+#include "io/subprocess.h"
+#include <csignal>
+#include <system_error>
 #include <nlohmann/json.hpp>
 #include <filesystem>
 #include <fstream>
@@ -52,42 +56,39 @@ void run_legacy(const fs::path& executable, const fs::path& workspace,
     std::cout.flush();
     std::cerr.flush();
     const pid_t child = fork();
-    if (child == -1) throw Failure("processing_error", "Cannot fork CLI worker.");
+    if (child == -1)
+        throw std::system_error(errno, std::generic_category(), "Cannot fork CLI worker");
     if (child == 0) {
-        if (chdir(workspace.c_str()) != 0) _exit(126);
+        if (chdir(workspace.c_str()) != 0)
+            io::exit_child_error("Cannot enter workspace, errno=", errno, 126);
         int target = STDERR_FILENO;
         if (capture) target = open("result.json", O_WRONLY | O_CREAT | O_EXCL, 0600);
-        if (target < 0 || dup2(target, STDOUT_FILENO) == -1) _exit(126);
-        if (capture) close(target);
+        if (target < 0) io::exit_child_error("Cannot open result.json, errno=", errno, 126);
+        if (dup2(target, STDOUT_FILENO) == -1)
+            io::exit_child_error("Cannot redirect stdout, errno=", errno, 126);
+        if (capture && target != STDOUT_FILENO && close(target) != 0)
+            io::exit_child_error("Cannot close result descriptor, errno=", errno, 126);
         execv(executable.c_str(), argv.data());
-        _exit(127);
+        io::exit_child_error("Cannot execute CLI worker, errno=", errno, 127);
     }
     int status;
     while (waitpid(child, &status, 0) == -1) {
-        if (errno != EINTR) throw Failure("processing_error", "Cannot wait for CLI worker.");
+        if (errno != EINTR)
+            throw std::system_error(errno, std::generic_category(), "Cannot wait for CLI worker");
     }
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
         throw Failure("processing_error", "Legacy worker failed; see stderr for diagnostics.");
 }
 void publish(const fs::path& source, const fs::path& destination) {
     // Write a sibling temporary first, then atomically link without replacing any entry.
-    std::string pattern = destination.string() + ".tmp.XXXXXX";
-    std::vector<char> name(pattern.begin(), pattern.end());
-    name.push_back('\0');
-    const int fd = mkstemp(name.data());
-    if (fd == -1) throw Failure("processing_error", "Cannot create publication temporary file.");
-    close(fd);
-    const fs::path temporary(name.data());
+    const auto temporary = io::Temporary::file(destination.string() + ".tmp.XXXXXX",
+                                               "Cannot create publication temporary file");
+    fs::copy_file(source, temporary.path(), fs::copy_options::overwrite_existing);
     try {
-        fs::copy_file(source, temporary, fs::copy_options::overwrite_existing);
-        if (link(temporary.c_str(), destination.c_str()) != 0) {
-            if (errno == EEXIST) throw Failure("output_exists", "Output already exists.");
-            throw Failure("processing_error", "Cannot atomically publish output.");
-        }
-        fs::remove(temporary);
-    } catch (...) {
-        std::error_code ignored;
-        fs::remove(temporary, ignored);
+        io::publish(temporary.path(), destination);
+    } catch (const fs::filesystem_error& error) {
+        if (error.code() == std::errc::file_exists)
+            throw Failure("output_exists", "Output already exists.");
         throw;
     }
 }
@@ -110,13 +111,17 @@ Json execute(const Json& request, const std::string& op) {
     const Json options = request.value("options", Json::object());
     require(options.is_object(), "options must be an object.");
     std::set<std::string> allowed;
-    if (op == "pdf_extract_tables") allowed = {"workers"};
+    if (op == "pdf_extract_tables") allowed = {"workers", "textMode"};
     if (op == "pdf_enhance_contrast") allowed = {"threshold"};
     if (op == "pdf_denoise") allowed = {"maxArea", "threshold"};
     if (op == "pdf_add_text_layer") allowed = {"languages"};
     for (const auto& item : options.items()) {
         require(allowed.count(item.key()), "Unknown option for " + op + ": " + item.key());
-        if (item.key() == "languages") {
+        if (item.key() == "textMode") {
+            require(item.value().is_string() &&
+                        (item.value() == "auto" || item.value() == "native"),
+                    "textMode must be the string auto or native.");
+        } else if (item.key() == "languages") {
             require(item.value().is_string(), "languages must be a string.");
             require(std::regex_match(item.value().get<std::string>(),
                                      std::regex("[A-Za-z0-9_]+(\\+[A-Za-z0-9_]+)*")),
@@ -146,9 +151,16 @@ Json execute(const Json& request, const std::string& op) {
     const std::string filename = "document.pdf";
     const fs::path staged = fs::path("input") / filename;
     fs::copy_file(input, workspace / staged);
-    std::vector<std::string> arguments{staged.string()};
-    if (op == "pdf_extract_tables")
+    std::vector<std::string> arguments;
+    if (op == "pdf_extract_tables_debug") arguments.emplace_back("--legacy");
+    arguments.push_back(staged.string());
+    if (op == "pdf_extract_tables") {
         arguments.push_back(std::to_string(options.value("workers", 2)));
+        if (options.contains("textMode")) {
+            arguments.emplace_back("--text-mode");
+            arguments.push_back(options.at("textMode").get<std::string>());
+        }
+    }
     if (op == "pdf_enhance_contrast")
         arguments.push_back(std::to_string(options.value("threshold", 180)));
     if (op == "pdf_denoise") {
@@ -239,7 +251,16 @@ int handle_request(int argc, char** argv, const char* operation) {
                     {"status", "error"},
                     {"error", {{"code", "processing_error"}, {"message", error.what()}}}};
     }
-    std::cout << response.dump(-1, ' ', false, Json::error_handler_t::replace) << '\n';
+    // A disconnected reader must produce a checked write error, not terminate the CLI.
+    std::signal(SIGPIPE, SIG_IGN);
+    try {
+        std::cout << response.dump(-1, ' ', false, Json::error_handler_t::replace) << '\n';
+        std::cout.flush();
+        if (!std::cout) throw std::ios_base::failure("stdout write failed");
+    } catch (const std::exception& error) {
+        std::cerr << "Cannot write protocol response to stdout: " << error.what() << '\n';
+        return 1;
+    }
     return status;
 }
 } // namespace parsing::cli

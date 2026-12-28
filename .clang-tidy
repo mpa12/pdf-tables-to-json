@@ -1,0 +1,16 @@
+Checks: >-
+  -*,
+  clang-analyzer-core.*,
+  clang-analyzer-cplusplus.*,
+  clang-analyzer-unix.*,
+  bugprone-branch-clone,
+  bugprone-infinite-loop,
+  bugprone-integer-division,
+  bugprone-sizeof-expression,
+  bugprone-suspicious-semicolon,
+  bugprone-use-after-move,
+  performance-for-range-copy,
+  performance-move-const-arg,
+  performance-unnecessary-copy-initialization,
+  performance-unnecessary-value-param
+HeaderFilterRegex: '(^|/)(apps|src|tests)/.*\.h$'

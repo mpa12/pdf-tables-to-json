@@ -34,3 +34,50 @@ jobs:
       - uses: actions/checkout@v5
       - name: Build native tools and run CTest
         run: docker build --target build --progress plain .
+
+  coverage:
+    name: Measure line coverage
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      percent: ${{ steps.measure.outputs.percent }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: docker build --target coverage --progress plain -t pdf-tools:coverage .
+      - id: measure
+        run: |
+          percent=$(docker run --rm --network none pdf-tools:coverage)
+          printf 'percent=%s\n' "$percent" >> "$GITHUB_OUTPUT"
+          printf 'Line coverage: **%s**\n' "$percent" >> "$GITHUB_STEP_SUMMARY"
+
+  publish-coverage:
+    name: Update coverage badge
+    needs: [cpp-style, native, coverage]
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: Publish SVG on the coverage-badge branch
+        env:
+          PERCENT: ${{ needs.coverage.outputs.percent }}
+        run: |
+          [[ "$PERCENT" =~ ^([0-9]{1,2}\.[0-9]|100\.0)%$ ]]
+          sed "s/@COVERAGE@/$PERCENT/g" .github/coverage.svg > "$RUNNER_TEMP/coverage.svg"
+          if git ls-remote --exit-code --heads origin coverage-badge; then
+            git fetch --depth=1 origin refs/heads/coverage-badge
+            git switch -c coverage-badge FETCH_HEAD
+          else
+            git switch --orphan coverage-badge
+          fi
+          cp "$RUNNER_TEMP/coverage.svg" coverage.svg
+          git add coverage.svg
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m "Update line coverage to $PERCENT"
+            git push origin HEAD:refs/heads/coverage-badge
+          fi

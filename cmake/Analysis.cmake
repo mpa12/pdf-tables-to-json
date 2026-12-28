@@ -1,0 +1,82 @@
+option(PDF_TOOLS_CLANG_TIDY "Run clang-tidy when compiling project sources" OFF)
+option(PDF_TOOLS_ASAN_UBSAN "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(PDF_TOOLS_TSAN "Enable ThreadSanitizer in a separate build" OFF)
+option(PDF_TOOLS_STRICT_WARNINGS "Enable additional compiler diagnostics" OFF)
+
+if(PDF_TOOLS_ASAN_UBSAN AND PDF_TOOLS_TSAN)
+    message(FATAL_ERROR "PDF_TOOLS_ASAN_UBSAN and PDF_TOOLS_TSAN require separate build directories. Enable only one.")
+endif()
+
+if(PDF_TOOLS_CLANG_TIDY)
+    find_program(PDF_TOOLS_CLANG_TIDY_EXECUTABLE NAMES clang-tidy-14 clang-tidy)
+    if(NOT PDF_TOOLS_CLANG_TIDY_EXECUTABLE)
+        message(FATAL_ERROR "Install clang-tidy or set PDF_TOOLS_CLANG_TIDY_EXECUTABLE to its path.")
+    endif()
+    execute_process(COMMAND "${PDF_TOOLS_CLANG_TIDY_EXECUTABLE}" --list-checks
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" RESULT_VARIABLE status
+        OUTPUT_VARIABLE checks ERROR_VARIABLE diagnostics)
+    # clang-tidy 14 can report a config error, fall back to defaults and exit zero.
+    if(NOT status EQUAL 0 OR diagnostics MATCHES "[Ee]rror" OR
+       NOT checks MATCHES "bugprone-use-after-move" OR NOT checks MATCHES "performance-for-range-copy")
+        message(FATAL_ERROR "Cannot load the project checks with ${PDF_TOOLS_CLANG_TIDY_EXECUTABLE}. Check .clang-tidy and try clang-tidy-14. ${diagnostics}")
+    endif()
+endif()
+
+if(PDF_TOOLS_STRICT_WARNINGS OR PDF_TOOLS_ASAN_UBSAN OR PDF_TOOLS_TSAN)
+    if(NOT CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
+        message(FATAL_ERROR "Local warning and sanitizer modes require GCC or Clang.")
+    endif()
+    include(CheckCXXCompilerFlag)
+endif()
+
+if(PDF_TOOLS_STRICT_WARNINGS)
+    # Start with floating-point conversions, not all signed/unsigned conversions.
+    set(pdf_tools_warnings -Wshadow -Wformat=2 -Wfloat-conversion)
+    foreach(flag IN LISTS pdf_tools_warnings)
+        string(MAKE_C_IDENTIFIER "PDF_TOOLS_HAS_${flag}" supported)
+        check_cxx_compiler_flag("${flag}" ${supported})
+        if(NOT ${supported})
+            message(FATAL_ERROR "PDF_TOOLS_STRICT_WARNINGS requires compiler support for ${flag}.")
+        endif()
+    endforeach()
+endif()
+
+function(check_sanitizer flag result)
+    # Compile and link an executable: accepting the flag alone does not ensure the runtime exists.
+    set(CMAKE_TRY_COMPILE_TARGET_TYPE EXECUTABLE)
+    list(APPEND CMAKE_REQUIRED_LINK_OPTIONS "${flag}")
+    check_cxx_compiler_flag("${flag} -fno-omit-frame-pointer" ${result})
+    if(NOT ${result})
+        message(FATAL_ERROR "Cannot compile and link with ${flag}. Check compiler support and install the matching sanitizer runtime.")
+    endif()
+endfunction()
+
+if(PDF_TOOLS_ASAN_UBSAN)
+    set(pdf_tools_sanitizer -fsanitize=address,undefined)
+    check_sanitizer("${pdf_tools_sanitizer}" PDF_TOOLS_HAS_ASAN_UBSAN)
+elseif(PDF_TOOLS_TSAN)
+    set(pdf_tools_sanitizer -fsanitize=thread)
+    check_sanitizer("${pdf_tools_sanitizer}" PDF_TOOLS_HAS_TSAN)
+endif()
+
+# Call once after declaring the targets in each project directory. Imported
+# dependencies, utility targets and consumers do not inherit our diagnostics.
+function(configure_pdf_tools_targets)
+    get_property(targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(target IN LISTS targets)
+        get_target_property(type ${target} TYPE)
+        if(NOT type MATCHES "^(EXECUTABLE|STATIC_LIBRARY|SHARED_LIBRARY)$")
+            continue()
+        endif()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic ${pdf_tools_warnings})
+        if(PDF_TOOLS_CLANG_TIDY)
+            set_property(TARGET ${target} PROPERTY CXX_CLANG_TIDY "${PDF_TOOLS_CLANG_TIDY_EXECUTABLE}")
+        endif()
+        if(pdf_tools_sanitizer)
+            target_compile_options(${target} PRIVATE ${pdf_tools_sanitizer} -fno-omit-frame-pointer)
+            if(NOT type STREQUAL "STATIC_LIBRARY")
+                target_link_options(${target} PRIVATE ${pdf_tools_sanitizer})
+            endif()
+        endif()
+    endforeach()
+endfunction()

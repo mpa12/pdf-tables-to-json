@@ -11,8 +11,10 @@ Other Debian and Ubuntu releases may use different library names and versions.
 Install only the package built for your distribution.
 
 The package uses the distribution's Russian and English Tesseract models.
-They may produce different OCR results from the pinned `tessdata_best` models
-used by the project's Dockerfile.
+The workflow runs a smoke test with those models. The full suite checks exact
+text and retry counts, so it uses the same pinned `tessdata_best` models as
+Docker. `TESSDATA_PREFIX` applies only to that CTest run. The downloaded
+models do not replace system files or go into the package.
 
 ## Build locally
 
@@ -21,14 +23,19 @@ On the target Debian/Ubuntu system, install build dependencies:
 ```sh
 sudo apt-get update
 sudo apt-get install --no-install-recommends -y \
-  g++ cmake make pkg-config dpkg-dev file libgtest-dev libgmock-dev \
+  ca-certificates curl g++ cmake make pkg-config dpkg-dev file libgtest-dev libgmock-dev \
   libopencv-dev libpoppler-cpp-dev libcairo2-dev nlohmann-json3-dev \
   libtesseract-dev libleptonica-dev tesseract-ocr-rus tesseract-ocr-eng \
   fonts-dejavu-core qpdf
 
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel 2
-ctest --test-dir build --output-on-failure
+ctest --test-dir build -R '^pdf_add_text_layer\.CellWorker\.' --no-tests=error --output-on-failure
+
+models=$(mktemp -d)
+sh scripts/fetch-ocr-models.sh "$models"
+cp /usr/share/tesseract-ocr/5/tessdata/pdf.ttf "$models/"
+TESSDATA_PREFIX="$models" ctest --test-dir build --output-on-failure
 (cd build && cpack -G DEB)
 ```
 

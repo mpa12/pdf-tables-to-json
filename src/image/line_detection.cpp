@@ -52,7 +52,8 @@ void axis_segments(const cv::Mat& ink, bool horizontal, Options options, Result&
     }
     for (const auto& t : tracks) {
         const float center = (t.first + t.last) * 0.5f;
-        const float start = t.starts / t.count, end = t.ends / t.count;
+        const float start = static_cast<float>(t.starts / t.count);
+        const float end = static_cast<float>(t.ends / t.count);
         result.segments.push_back({horizontal ? cv::Vec4f(start, center, end, center)
                                               : cv::Vec4f(center, start, center, end),
                                    horizontal, 0.0, double(t.count)});
@@ -127,9 +128,10 @@ bool axis_fragment(const Segment& axis, const Segment& inclined) {
     for (int endpoint : {0, 2}) {
         const cv::Point2f q(axis.endpoints[endpoint], axis.endpoints[endpoint + 1]);
         for (int sign : {-1, 1}) {
-            const cv::Point2f offset = axis.horizontal
-                                           ? cv::Point2f(0, sign * (axis.thickness - 1) / 2)
-                                           : cv::Point2f(sign * (axis.thickness - 1) / 2, 0);
+            const cv::Point2f offset =
+                axis.horizontal
+                    ? cv::Point2f(0, static_cast<float>(sign * (axis.thickness - 1) / 2))
+                    : cv::Point2f(static_cast<float>(sign * (axis.thickness - 1) / 2), 0);
             const auto d = q + offset - p;
             const double cap = inclined.thickness / 2 + 2;
             if (d.dot(t) < -cap || d.dot(t) > length + cap ||
@@ -202,13 +204,14 @@ bool duplicate(const Segment& a, const Segment& b) {
 } // namespace
 
 Result detect(const cv::Mat& image, Options options) {
-    if (image.empty() || image.type() != CV_8UC3 || !std::isfinite(options.minimum_fraction) ||
-        options.minimum_fraction <= 0 || options.minimum_fraction > 1) {
+    if (image.empty() || (image.type() != CV_8UC3 && image.type() != CV_8UC1) ||
+        !std::isfinite(options.minimum_fraction) || options.minimum_fraction <= 0 ||
+        options.minimum_fraction > 1) {
         throw std::invalid_argument(
-            "Line detection requires a BGR image and a fraction in (0, 1].");
+            "Line detection requires an 8-bit grayscale or BGR image and a fraction in (0, 1].");
     }
-    cv::Mat gray, ink;
-    cv::cvtColor(image, gray, cv::COLOR_BGR2GRAY);
+    cv::Mat gray = image, ink;
+    if (image.type() != CV_8UC1) cv::cvtColor(image, gray, cv::COLOR_BGR2GRAY);
     cv::threshold(gray, ink, 200, 255, cv::THRESH_BINARY_INV);
     Result result;
     for (bool horizontal : {true, false}) axis_segments(ink, horizontal, options, result);
@@ -253,8 +256,8 @@ void draw(cv::Mat& image, const Result& result, cv::Scalar color) {
         const double length = cv::norm(delta);
         if (length == 0 || segment.thickness <= 0) continue;
         const cv::Point2f tangent = delta * (0.5 / length);
-        const cv::Point2f normal(-delta.y * segment.thickness / (2 * length),
-                                 delta.x * segment.thickness / (2 * length));
+        const cv::Point2f normal(static_cast<float>(-delta.y * segment.thickness / (2 * length)),
+                                 static_cast<float>(delta.x * segment.thickness / (2 * length)));
         // Test pixel centers against the geometric rectangle. Unlike cv::line's
         // thick rounded stroke this adds neither caps nor an extra pixel margin.
         const cv::Point2f vertices[] = {a - tangent - normal, a - tangent + normal,

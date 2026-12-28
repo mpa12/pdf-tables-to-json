@@ -168,3 +168,32 @@ TEST(LineDetection, RejectsShortInclinedRules) {
     EXPECT_TRUE((line_detection::detect(short_rule, {0.1, true}).segments.empty()))
         << "Short inclined rule must be rejected";
 }
+
+TEST(LineDetection, PreservesPixelCentersAndBothEdgesForWidthsOneThroughTwenty) {
+    for (bool horizontal : {true, false}) {
+        for (int width = 1; width <= 20; ++width) {
+            SCOPED_TRACE(::testing::Message() << horizontal << ": " << width);
+            cv::Mat page(240, 240, CV_8UC3, cv::Scalar::all(255));
+            const auto rect =
+                horizontal ? cv::Rect(25, 70, 180, width) : cv::Rect(70, 25, width, 180);
+            page(rect).setTo(cv::Scalar::all(0));
+            const auto lines = line_detection::detect(page, {0.4, true});
+            ASSERT_EQ(lines.segments.size(), 1u);
+            const auto& line = lines.segments.front();
+            const int axis = horizontal ? 1 : 0;
+            EXPECT_EQ(line.thickness, width);
+            EXPECT_EQ(line.endpoints[axis], 70 + (width - 1) * 0.5);
+            EXPECT_EQ(line.endpoints[axis + 2], line.endpoints[axis]);
+            cv::Mat expected = cv::Mat::zeros(page.size(), CV_8U);
+            expected(rect).setTo(255);
+            EXPECT_EQ(cv::countNonZero(line_detection::rasterize(lines, page.size()) != expected),
+                      0);
+        }
+    }
+}
+
+TEST(LineDetection, DistinguishesEmptyInputFromBlankPage) {
+    EXPECT_THROW(line_detection::detect(cv::Mat(), {0.1, true}), std::invalid_argument);
+    const cv::Mat page(120, 160, CV_8UC3, cv::Scalar::all(255));
+    EXPECT_TRUE(line_detection::detect(page, {0.1, true}).segments.empty());
+}

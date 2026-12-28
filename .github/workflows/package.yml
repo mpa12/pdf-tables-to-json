@@ -12,6 +12,7 @@ on:
       - apps/**
       - src/**
       - tests/**
+      - scripts/fetch-ocr-models.sh
       - .github/workflows/package.yml
 
 permissions:
@@ -45,7 +46,7 @@ jobs:
         run: |
           apt-get update
           apt-get install --no-install-recommends -y \
-            ca-certificates git g++ cmake make pkg-config dpkg-dev file libgtest-dev libgmock-dev \
+            ca-certificates curl git g++ cmake make pkg-config dpkg-dev file libgtest-dev libgmock-dev \
             libopencv-dev libpoppler-cpp-dev libcairo2-dev nlohmann-json3-dev \
             libtesseract-dev libleptonica-dev tesseract-ocr-rus tesseract-ocr-eng \
             fonts-dejavu-core qpdf
@@ -55,11 +56,17 @@ jobs:
             command -v "$tool" || { printf 'Missing packaging tool: %s\n' "$tool" >&2; exit 1; }
           done
       - uses: actions/checkout@v5
-      - name: Build and test
+      - name: Build and smoke-test with distribution OCR models
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --parallel 2
-          ctest --test-dir build --output-on-failure
+          ctest --test-dir build -R '^pdf_add_text_layer\.CellWorker\.' --no-tests=error --output-on-failure
+      - name: Run full suite with pinned OCR models
+        run: |
+          models=$(mktemp -d)
+          sh scripts/fetch-ocr-models.sh "$models"
+          cp /usr/share/tesseract-ocr/5/tessdata/pdf.ttf "$models/"
+          TESSDATA_PREFIX="$models" ctest --test-dir build --output-on-failure
       - name: Build package
         working-directory: build
         run: cpack -G DEB

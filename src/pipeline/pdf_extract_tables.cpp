@@ -1,84 +1,65 @@
 #include "pipeline/pdf_extract_tables.h"
-#include "pdf/pdf_enhance_contrast.h"
-#include "pdf/pdf_denoise.h"
-#include "pdf/pdf_deskew.h"
-#include "tables/pdf_filter_table_pages.h"
-#include "tables/pdf_extract_tables_from_text_layer.h"
-#include "ocr/pdf_add_text_layer.h"
+#include "pipeline/page_processing.h"
+#include "ocr/cell_recognition.h"
+#include <algorithm>
 #include <atomic>
+#include <exception>
 #include <future>
-#include <mutex>
+#include <ostream>
+#include <stdexcept>
 
 namespace parsing::process_pdf {
-ProcessingResult process_pdf(const fs::path& input, size_t workers) {
+void detail::validate_options(TextMode mode, Borderless borderless) {
+    if (mode != TextMode::automatic && mode != TextMode::native)
+        throw std::invalid_argument("Invalid text mode.");
+    if (borderless != Borderless::disabled && borderless != Borderless::enabled)
+        throw std::invalid_argument("Invalid borderless option.");
+}
+
+namespace {
+ProcessingResult run(const fs::path& input, size_t workers, const TextMode mode,
+                     Borderless borderless, std::vector<PageMetrics>* pages,
+                     debug::PageObserver* observer = nullptr) {
+    detail::validate_options(mode, borderless);
     if (!fs::is_regular_file(input))
         throw std::runtime_error("Pass a path to an existing PDF file.");
     if (workers < 1 || workers > 32)
         throw std::runtime_error("Worker count must be between 1 and 32.");
-    std::unique_ptr<poppler::document> document(poppler::document::load_from_file(input.string()));
-    if (!document || document->is_locked() || document->pages() == 0)
-        throw std::runtime_error("Cannot open PDF: invalid, empty, or password protected.");
-    if (!poppler::page_renderer::can_render())
-        throw std::runtime_error("Poppler rendering support is unavailable.");
-    const int count = document->pages();
+    detail::DocumentReader reader(input);
+    const int count = reader.page_count();
     std::vector<PageResult> results(count);
+    if (pages) pages->assign(count, {});
     std::atomic<int> next{0};
     std::atomic<bool> stopped{false};
-    std::mutex rendering;
+    const auto task_count = std::min(workers, static_cast<size_t>(count));
     std::vector<std::future<void>> tasks;
-    const auto work = [&]() {
+    tasks.reserve(task_count);
+    const auto work = [&reader, &results, &next, &stopped, count, pages, observer, mode,
+                       borderless]() {
         try {
             // OCR state belongs to one worker and is reused across its pages.
-            std::unique_ptr<tesseract::TessBaseAPI> ocr;
+            text_layer_pdf::WorkerOcr ocr;
             while (!stopped) {
                 const int index = next.fetch_add(1);
                 if (index >= count) break;
-                cv::Mat image;
-                {
-                    // A shared Poppler document is accessed only under this lock.
-                    std::lock_guard<std::mutex> lock(rendering);
-                    std::unique_ptr<poppler::page> page(document->create_page(index));
-                    if (!page)
-                        throw std::runtime_error("Cannot load page " + std::to_string(index + 1));
-                    poppler::page_renderer renderer;
-                    renderer.set_image_format(poppler::image::format_bgr24);
-                    renderer.set_render_hint(poppler::page_renderer::antialiasing, true);
-                    renderer.set_render_hint(poppler::page_renderer::text_antialiasing, true);
-                    auto rendered =
-                        renderer.render_page(page.get(), contrast_pdf::dpi, contrast_pdf::dpi);
-                    if (!rendered.is_valid() || rendered.format() != poppler::image::format_bgr24)
-                        throw std::runtime_error("Cannot render page " + std::to_string(index + 1));
-                    image = cv::Mat(rendered.height(), rendered.width(), CV_8UC3, rendered.data(),
-                                    rendered.bytes_per_row())
-                                .clone();
-                }
-                const auto gray =
-                    contrast_pdf::remove_low_contrast(image, contrast_pdf::default_threshold);
-                cv::cvtColor(gray, image, cv::COLOR_GRAY2BGR);
-                image = denoise_pdf::remove_noise(image);
-                const auto alignment = rotate_pdf::find_alignment(image);
-                if (alignment && std::abs(alignment->angle) > 0.001)
-                    image = rotate_pdf::rotate_image(image, alignment->angle);
-                if (!detect_tables_pdf::has_table(image)) continue;
-                if (!ocr) {
-                    ocr = std::make_unique<tesseract::TessBaseAPI>();
-                    if (ocr->Init(nullptr, "rus+eng", tesseract::OEM_LSTM_ONLY) != 0)
-                        throw std::runtime_error("Cannot initialize OCR languages: rus+eng");
-                }
-                const auto words = text_layer_pdf::recognize_image(image, *ocr);
-                results[index].tables = tables_to_json::extract_tables(
-                    words, image, tables_to_json::render_dpi, &results[index].stats);
-                results[index].kept = true;
+                auto* metrics = pages ? &(*pages)[index] : nullptr;
+                results[index] = detail::process_page(reader, index, ocr, metrics, observer, mode,
+                                                      detail::default_grid_policy, borderless);
             }
         } catch (...) {
             stopped = true;
             throw;
         }
     };
-    for (size_t i = 0; i < std::min(workers, static_cast<size_t>(count)); ++i)
-        tasks.push_back(std::async(std::launch::async, work));
-    // Join every worker before propagating an error or publishing results.
+    // A launch failure must also stop and join previously started workers.
     std::exception_ptr error;
+    try {
+        for (size_t i = 0; i < task_count; ++i)
+            tasks.push_back(std::async(std::launch::async, work));
+    } catch (...) {
+        stopped = true;
+        error = std::current_exception();
+    }
     for (auto& task : tasks) {
         try {
             task.get();
@@ -88,6 +69,24 @@ ProcessingResult process_pdf(const fs::path& input, size_t workers) {
     }
     if (error) std::rethrow_exception(error);
     return results;
+}
+
+} // namespace
+
+ProcessingResult detail::process_with_observer(const fs::path& input, debug::PageObserver& observer,
+                                               std::vector<PageMetrics>* pages, TextMode mode,
+                                               Borderless borderless) {
+    return run(input, 1, mode, borderless, pages, &observer);
+}
+
+ProcessingResult process_pdf(const fs::path& input, size_t workers, TextMode mode,
+                             Borderless borderless) {
+    return run(input, workers, mode, borderless, nullptr);
+}
+
+ProcessingResult measure_pdf(const fs::path& input, size_t workers, std::vector<PageMetrics>& pages,
+                             TextMode mode, Borderless borderless) {
+    return run(input, workers, mode, borderless, &pages);
 }
 
 void write_result(std::ostream& out, const ProcessingResult& result) {

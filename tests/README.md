@@ -3,10 +3,7 @@
 - `unit/` tests algorithms on images, tables and JSON in memory. These tests don’t read files, run OCR or start other processes. They still link to PDF and OCR libraries through the core libraries.
 - `integration/` tests file operations, PDF conversion, text layer merging and OCR.
 - `e2e/` tests the full PDF-to-JSON pipeline and the CLI protocol.
-- `regression/` tests specific external PDFs. See the [PDF requirements](regression/README.md).
 - `support/` contains shared test code, not tests.
-
-If a regression test generates its own data, keep it with the other tests for that algorithm in `unit/`. Use `regression/` only for external PDFs.
 
 ## Writing tests
 
@@ -14,8 +11,8 @@ The tests use GoogleTest and GoogleMock. In `tests/CMakeLists.txt`, `gtest_disco
 
 - CTest name: `<tool>.<suite>.<case>`
 - Executable: `test_<tool>`
-- Main labels: `unit`, `integration`, `e2e`, `regression`
-- Additional labels: `fast`, `pdf`, `ocr`, `tables`, `real-pdf`
+- Main labels: `unit`, `integration`, `e2e`
+- Additional labels: `fast`, `pdf`, `ocr`, `tables`
 
 OCR tests have longer timeouts.
 
@@ -44,4 +41,4 @@ GitHub Actions runs `.github/workflows/ci.yml` on pushes and pull requests. You 
 
 The `native` job uses the `build` stage of the project’s Dockerfile. It builds all tools and tests in Release mode, runs CTest with `--output-on-failure` and checks that the tools install correctly. It uses the same dependencies and OCR models as the local Docker build.
 
-CTest marks the external PDF tests as `Skipped` because the repository doesn’t include those files. CI runs all other tests without filters.
+CI runs the full suite without filters. Tests generate their own PDFs.

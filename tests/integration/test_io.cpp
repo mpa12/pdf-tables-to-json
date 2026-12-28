@@ -63,6 +63,30 @@ TEST(Io, CleansTemporarySourcesAndDirectoriesButPreservesPublishedOutput) {
     EXPECT_FALSE(fs::exists(removed_directory));
 }
 
+TEST(Io, CleansTemporaryFileOnPublicationConflictDuringUnwinding) {
+    Temporary directory((fs::temp_directory_path() / "parsing-io-XXXXXX").string(), true,
+                        "temporary directory");
+    const auto output = directory.path() / "result";
+    fs::path staging;
+    EXPECT_THROW(
+        {
+            Temporary file((directory.path() / "file-XXXXXX").string(), false, "temporary file");
+            staging = file.path();
+            std::ofstream(output) << "other writer";
+            publish(staging, output);
+        },
+        fs::filesystem_error);
+    EXPECT_FALSE(fs::exists(staging));
+    EXPECT_EQ(read_bytes(output), "other writer");
+}
+
+TEST(Io, ReportsTemporaryCreationErrorCode) {
+    EXPECT_THAT([] { Temporary invalid("invalid-pattern", false, "temporary file"); },
+                testing::Throws<std::system_error>(testing::Property(
+                    &std::system_error::code,
+                    testing::Eq(std::make_error_code(std::errc::invalid_argument)))));
+}
+
 TEST(Io, PreservesSubprocessArgumentBoundaries) {
     const auto status = run_process(
         "/usr/bin/test", {"spaces ; $(false)", "=", "spaces ; $(false)"}, false, "start", "wait");

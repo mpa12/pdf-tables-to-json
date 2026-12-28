@@ -1,44 +1,25 @@
-# Contrast thresholding
+# Make faint borders visible
 
 [Start here](0_start_here.md) · [Build and CLI conventions](1_build_and_usage.md)
 
-`pdf_enhance_contrast` turns each page black and white. It uses one brightness threshold for the whole page, without adjusting for the background.
+If a table disappears on pale paper, first compare files 01, 02 and 03 in the [debug trace](debugging.md#trace-files). If a line is present in the grayscale image but missing from the black-and-white image, the brightness cutoff may be hiding it.
 
-## Usage and API
+## Try a different threshold
 
 ```sh
-./build/bin/pdf_enhance_contrast input.pdf
-# Alternative invocation in a fresh workspace, with a different threshold:
-./build/bin/pdf_enhance_contrast input.pdf 150
+pdf_enhance_contrast input.pdf 210
 ```
 
-Use a relative path to an existing PDF. Choose an integer threshold from 0 to 255 (default: **180**).
-
-Both examples write to `output/contrast_docs/input.pdf` in the working directory. To compare thresholds, run each example in a separate working directory. The tool refuses to overwrite the first result.
-
-For absolute paths or a custom destination, use the [CLI protocol](3_cli_json_protocol.md). Set `options.threshold` to change the default threshold.
-
-Header: [`src/pdf/pdf_enhance_contrast.h`](../src/pdf/pdf_enhance_contrast.h).
-
-- `parsing::contrast_pdf::process_pdf(input, threshold = 180)` writes a PDF.
-- `remove_low_contrast(image, threshold)` transforms a BGR image into a single-channel binary image, without file I/O.
+Open `output/contrast_docs/input.pdf`. Compare the borders **and** the smallest text with the original. To try the default, omit `210` and run in a fresh directory. This tool writes a raster PDF. It does not change the settings of `pdf_extract_tables`.
 
 ## Algorithm
 
-The tool renders each page at 300 DPI and converts BGR pixels to grayscale. Pixels **below** the threshold turn black. All others turn white. At 0, the whole page turns white. At 255, only pure white stays white.
+At the default threshold of 180, a light gray line with brightness 200 turns white. At 210, that line turns black, but a paper shadow of the same brightness does too. Lower the threshold to remove more background, or raise it to keep more faint marks.
 
-A lower threshold removes more noise but can erase faint text and borders. A higher threshold keeps more detail and noise. Check both the text and the borders. Missing lines can prevent the tools from finding tables or cells.
+Pixels strictly below the threshold turn black. The range is 0–255: 0 turns everything white and 255 keeps only pure white as white.
 
-The output keeps all pages in order. The 300 DPI images determine the page sizes. Photos and gradients become black and white. Text layers, vector objects, links and forms no longer work as PDF elements.
+## Fast pipeline
 
-Fast mode always uses the default threshold before removing noise and straightening pages.
+The standalone command and legacy debug use one threshold for the whole page. Fast extraction can also compare each area with nearby paper. This helps on uneven scans, but a local cutoff can also turn shadows into lines. The extractor compares the [resulting grids](9_pdf_extract_tables_from_text_layer.md#fast-grid-selection) rather than assuming the darker image is better.
 
-## Errors and tests
-
-Invalid thresholds, unreadable/invalid/locked PDFs, rendering or writing failures, and occupied output paths fail rather than replacing an existing result. Completed file output is published without overwrite; the source remains unchanged.
-
-[`tests/unit/test_contrast.cpp`](../tests/unit/test_contrast.cpp) and [`tests/integration/test_pdf_enhance_contrast.cpp`](../tests/integration/test_pdf_enhance_contrast.cpp) cover threshold boundaries, color-to-gray behavior, pale/dark regions, PDF page preservation, and path/output validation. Run after building:
-
-```sh
-ctest --test-dir build -R '^pdf_enhance_contrast\.' --output-on-failure
-```
+See the [comparison on synthetic pages](experiments/grid.md#binarization-checks), [C++ header](../src/pdf/pdf_enhance_contrast.h) and [protocol option](3_cli_json_protocol.md#request) `threshold`.

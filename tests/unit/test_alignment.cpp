@@ -2,6 +2,23 @@
 #include "pdf/pdf_deskew.h"
 using namespace parsing::rotate_pdf;
 
+TEST(Alignment, RotatesFractionalWordEdgesAboutThePageCenterInBothDirections) {
+    // The 3:4:5 triangle gives sin = 0.6 and cos = 0.8. Relative to the page
+    // center (5.5, 5), x spans [1.25, 3.75] and y spans [-2.5, -1.25].
+    const double angle = std::atan2(3.0, 4.0) * 180 / CV_PI;
+    const cv::Rect2d word(6.75, 2.5, 2.5, 1.25);
+    for (int direction : {-1, 1}) {
+        SCOPED_TRACE(direction);
+        const auto transform = rotation({11, 10}, direction * angle);
+        ASSERT_EQ(transform.size, cv::Size(15, 15));
+        const auto box = transform.bounds(word);
+        EXPECT_NEAR(box.x, direction > 0 ? 7.0 : 9.25, 1e-12);
+        EXPECT_NEAR(box.y, direction > 0 ? 3.25 : 6.25, 1e-12);
+        EXPECT_NEAR(box.width, 2.75, 1e-12);
+        EXPECT_NEAR(box.height, 2.5, 1e-12);
+    }
+}
+
 TEST(Alignment, SkipsBlankPages) {
     cv::Mat blank(1000, 800, CV_8UC3, cv::Scalar(255, 255, 255));
     EXPECT_TRUE((!find_alignment(blank))) << "Blank page must be skipped";
@@ -131,4 +148,82 @@ TEST(Alignment, PreservesGenuineAxisVotes) {
         EXPECT_LT(std::abs(found->angle), 0.001)
             << "Genuine horizontal and vertical zero slopes must survive";
     }
+}
+
+namespace {
+cv::Mat ruled_page(cv::Size size) {
+    cv::Mat page(size, CV_8UC3, cv::Scalar::all(255));
+    for (int i : {1, 2, 3}) {
+        const int x = size.width * i / 4, y = size.height * i / 4;
+        cv::line(page, {x, size.height / 4}, {x, 3 * size.height / 4}, {}, 3);
+        cv::line(page, {size.width / 4, y}, {3 * size.width / 4, y}, {}, 3);
+    }
+    return page;
+}
+} // namespace
+
+TEST(TableAlignment, UsesOnlyTheGridOnAnOtherwiseUprightPage) {
+    for (cv::Size size : {cv::Size(1000, 1400), cv::Size(1600, 960)}) {
+        for (double angle : {-12., -0.4, 0.15, 2.}) {
+            SCOPED_TRACE(testing::Message() << size << " angle=" << angle);
+            auto page = rotate_image(ruled_page(size), angle);
+            cv::line(page, {10, 50}, {size.width - 10, 50}, {}, 3);
+            cv::line(page, {10, 65}, {size.width - 10, 180}, {}, 3);
+            const auto found = find_table_alignment(page);
+            ASSERT_TRUE(found);
+            EXPECT_NEAR(found->angle, -angle, 0.08);
+        }
+    }
+}
+
+TEST(TableAlignment, RejectsIsolatedInkAndNegligibleSkew) {
+    auto page = ruled_page({1200, 1000});
+    EXPECT_FALSE(find_table_alignment(page));
+    EXPECT_FALSE(find_table_alignment(rotate_image(page, 0.01)));
+    cv::line(page, {40, 30}, {1150, 170}, {}, 4);
+    EXPECT_FALSE(find_table_alignment(page));
+    page.setTo(cv::Scalar::all(255));
+    cv::line(page, {40, 30}, {1150, 170}, {}, 4);
+    cv::circle(page, {450, 500}, 100, {}, 5);
+    EXPECT_FALSE(find_table_alignment(page));
+}
+
+TEST(TableAlignment, RequiresAgreementBetweenComparableTables) {
+    const auto table = ruled_page({1000, 800});
+    for (double angle : {-1., 1.}) {
+        cv::Mat page;
+        cv::vconcat(rotate_image(table, 1.), rotate_image(table, angle), page);
+        const auto found = find_table_alignment(page);
+        if (angle < 0) {
+            EXPECT_FALSE(found);
+        } else {
+            ASSERT_TRUE(found);
+            EXPECT_NEAR(found->angle, -1., 0.08);
+        }
+    }
+}
+
+TEST(TableAlignment, RequiresCrossingsWhenOnlyOneAxisHasLongRules) {
+    cv::Mat page(1400, 1000, CV_8UC3, cv::Scalar::all(255));
+    for (int y = 300; y <= 1100; y += 160) cv::line(page, {100, y}, {900, y}, {}, 3);
+    EXPECT_FALSE(find_table_alignment(rotate_image(page, 0.7)));
+    for (int y = 300; y <= 1100; y += 160)
+        for (int x : {100, 500, 900}) cv::line(page, {x, y}, {x, y + 100}, {}, 3);
+    const auto found = find_table_alignment(rotate_image(page, 0.7));
+    ASSERT_TRUE(found);
+    EXPECT_NEAR(found->angle, -0.7, 0.08);
+}
+
+TEST(TableAlignment, GrayscaleAndReplicatedColorGiveIdenticalGeometry) {
+    const auto color = rotate_image(ruled_page({1001, 795}), 1.5);
+    cv::Mat gray;
+    cv::cvtColor(color, gray, cv::COLOR_BGR2GRAY);
+    const auto a = find_table_alignment(color), b = find_table_alignment(gray);
+    ASSERT_TRUE(a);
+    ASSERT_TRUE(b);
+    EXPECT_DOUBLE_EQ(a->angle, b->angle);
+    const auto mask = [](const cv::Mat& page) {
+        return line_detection::rasterize(line_detection::detect(page, {0.02, true}), page.size());
+    };
+    EXPECT_EQ(cv::norm(mask(color), mask(gray), cv::NORM_INF), 0);
 }

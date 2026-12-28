@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <opencv2/imgproc.hpp>
 #include "tables/pdf_extract_tables_from_text_layer.h"
 using namespace parsing::tables_to_json;
 #include <sstream>
@@ -47,6 +48,23 @@ TEST(TableExtraction, RepairsOnlySourceSupportedJunctions) {
     open_junction(cv::Rect(682, 200, 18, 1)).setTo(cv::Scalar(255, 255, 255));
     EXPECT_NE(extract_tables({}, open_junction), (extract_tables({}, intact_junction)))
         << "An unsupported open border is not repaired";
+}
+
+TEST(TableExtraction, SignOffsetIsInclusiveButGapAndHeightLimitsAreExclusive) {
+    const Word number{40, 10, 90, 30, "123"};
+    EXPECT_EQ(cell_text({number, {15, 25, 21, 27, "-"}}), "- 123");
+    EXPECT_EQ(cell_text({number, {15, 26, 21, 28, "-"}}), "123\n-");
+    EXPECT_EQ(cell_text({number, {15, 25, 20, 27, "-"}}), "123\n-");
+    EXPECT_EQ(cell_text({number, {15, 21, 21, 31, "-"}}), "123\n-");
+}
+
+TEST(TableExtraction, KeepsThinSignsOnTheDigitLineInEitherVerticalOrder) {
+    const Word number{20, 10, 70, 30, "00123"};
+    EXPECT_EQ(cell_text({number, {5, 17, 15, 19, "-"}}), "- 00123");
+    EXPECT_EQ(cell_text({number, {5, 21, 15, 23, "−"}}), "− 00123");
+    EXPECT_EQ(cell_text({{20, 10, 70, 30, "Text"}, {5, 21, 15, 23, "-"}}), "Text\n-");
+    EXPECT_EQ(cell_text({number, {80, 21, 90, 23, "-"}}), "00123\n-");
+    EXPECT_EQ(cell_text({number, {5, 35, 15, 37, "-"}}), "00123\n-");
 }
 
 TEST(TableExtraction, PreservesMultilineUnicodeAndEmptyRows) {
@@ -108,7 +126,7 @@ TEST(TableExtraction, ReportsAndResetsOmittedWordsWithoutRules) {
         << "No whitespace fallback without rules";
     EXPECT_EQ(stats.omitted_words, words.size())
         << "Omitted words are reported without diagnostics";
-    extract_tables({}, image, 72, &stats);
+    EXPECT_TRUE(extract_tables({}, image, 72, &stats).empty());
     EXPECT_EQ(stats.omitted_words, 0) << "Extraction statistics are reset for each call";
 }
 
@@ -194,4 +212,107 @@ TEST(TableExtraction, SerializesPageAndRaggedRowsWithoutDataLoss) {
     EXPECT_EQ(nlohmann::json::parse(serialized.str()),
               (nlohmann::json{{"page", 2}, {"table", serialized_table}}))
         << "JSON schema preserves Unicode, escapes, empty strings, leading zeros and ragged rows";
+}
+
+TEST(LogicalGrid, MixedSpansAcrossUnevenHeaderLevels) {
+    std::vector<GridCell> cells;
+    for (auto box : std::vector<cv::Rect2d>{{0, 0, 120, 10},
+                                            {0, 10, 15, 60},
+                                            {15, 10, 105, 20},
+                                            {15, 30, 25, 40},
+                                            {40, 30, 80, 10},
+                                            {40, 40, 80, 30}})
+        cells.push_back({box, {}, {}});
+    index_cells(cells);
+    const std::vector<CellRange> expected{{0, 0, 1, 3}, {1, 0, 3, 1}, {1, 1, 1, 2},
+                                          {2, 1, 2, 1}, {2, 2, 1, 1}, {3, 2, 1, 1}};
+    for (size_t i = 0; i < cells.size(); ++i) {
+        SCOPED_TRACE(i);
+        ASSERT_TRUE(cells[i].range);
+        const auto& r = *cells[i].range;
+        EXPECT_EQ(r.row, expected[i].row);
+        EXPECT_EQ(r.column, expected[i].column);
+        EXPECT_EQ(r.rowspan, expected[i].rowspan);
+        EXPECT_EQ(r.colspan, expected[i].colspan);
+    }
+    Grid groups{cells};
+    assign_words(groups, {{20, 15, 30, 20, "001"}, {42, 42, 60, 55, "end"}});
+    EXPECT_EQ(export_grid(groups), (std::vector<Table>{{{""}, {"", "001"}, {"", ""}, {"end"}}}));
+}
+
+TEST(LogicalGrid, CloseEdgesKeepBothEndsOfNarrowCells) {
+    std::vector<GridCell> group{{{0, 0, 10, 10}, {}, {}},
+                                {{10, 0, 1, 10}, {}, {}},
+                                {{11, 0, 50, 10}, {}, {}},
+                                {{0, 10, 61, 1}, {}, {}},
+                                {{0, 11, 61, 50}, {}, {}}};
+    index_cells(group);
+    for (auto& cell : group) ASSERT_TRUE(cell.range);
+    EXPECT_EQ(group[1].range->column, 1u);
+    EXPECT_EQ(group[1].range->colspan, 1u);
+    EXPECT_EQ(group[2].range->column, 2u);
+    EXPECT_EQ(group[3].range->colspan, 3u);
+    EXPECT_EQ(group[3].range->rowspan, 1u);
+    EXPECT_EQ(group[4].range->row, 2u);
+}
+
+TEST(LogicalGrid, OffsetSeparatorsDoNotCreatePhantomColumns) {
+    std::vector<GridCell> group{{{0, 0, 40, 20}, {}, {}},
+                                {{40.5, 0, 60, 20}, {}, {}},
+                                {{0, 20, 41.5, 20}, {}, {}},
+                                {{41, 20, 59, 20}, {}, {}}};
+    index_cells(group);
+    for (size_t i = 0; i < group.size(); ++i) {
+        ASSERT_TRUE(group[i].range);
+        EXPECT_EQ(group[i].range->column, i % 2);
+        EXPECT_EQ(group[i].range->colspan, 1u);
+    }
+    EXPECT_EQ(grid_edges({0, 1.5, 3}), (std::vector<double>{0.75, 3}));
+}
+
+TEST(LogicalGrid, RejectsOverlapAndDegenerateBoundsWithoutLosingCells) {
+    std::vector<GridCell> group{{{0, 0, 40, 40}, {}, {}}, {{40, 20, 60, 20}, {}, {}}};
+    index_cells(group);
+    ASSERT_TRUE(group[0].range);
+    for (auto bad : {cv::Rect2d(20, 20, 60, 20), cv::Rect2d(40, 20, 0, 20)}) {
+        group[1].bounds = bad;
+        index_cells(group);
+        EXPECT_FALSE(group[0].range);
+        EXPECT_FALSE(group[1].range);
+        EXPECT_EQ(export_grid({group}), (std::vector<Table>{{{""}, {""}}}));
+    }
+}
+
+TEST(LogicalGrid, OneCellSpansTwoRowsAndTwoColumns) {
+    std::vector<GridCell> group{{{0, 0, 90, 40}, {}, {}},
+                                {{90, 0, 30, 15}, {}, {}},
+                                {{90, 15, 30, 25}, {}, {}},
+                                {{0, 40, 25, 30}, {}, {}},
+                                {{25, 40, 95, 30}, {}, {}}};
+    index_cells(group);
+    ASSERT_TRUE(group.front().range);
+    EXPECT_EQ(group.front().range->rowspan, 2u);
+    EXPECT_EQ(group.front().range->colspan, 2u);
+    ASSERT_TRUE(group.back().range);
+    EXPECT_EQ(group.back().range->row, 2u);
+    EXPECT_EQ(group.back().range->column, 1u);
+    EXPECT_EQ(group.back().range->colspan, 2u);
+}
+
+TEST(LogicalGrid, TracksDriftingRuleAndKeepsOriginalWordBoxes) {
+    std::vector<GridCell> cells;
+    for (int i = 0; i < 4; ++i) {
+        double x = 30 + 1.5 * i;
+        cells.push_back({{0, 20.0 * i, x + 3, 20}, {}, {}});
+        cells.push_back({{x, 20.0 * i, 100 - x, 20}, {}, {}});
+    }
+    index_cells(cells);
+    for (size_t i = 0; i < cells.size(); ++i) {
+        ASSERT_TRUE(cells[i].range);
+        EXPECT_EQ(cells[i].range->column, i % 2);
+        EXPECT_EQ(cells[i].range->row, i / 2);
+        EXPECT_EQ(cells[i].range->colspan, 1u);
+    }
+    EXPECT_DOUBLE_EQ(cells.front().bounds.width, 33);
+    EXPECT_DOUBLE_EQ(cells.back().bounds.x, 34.5);
 }

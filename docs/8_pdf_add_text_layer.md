@@ -1,74 +1,53 @@
-# Region OCR and searchable text layers
+# Read text from a scan
 
 [Start here](0_start_here.md) · [Architecture](2_architecture.md) · [Table export](9_pdf_extract_tables_from_text_layer.md)
 
-OCR reads each cell separately and also reads text outside cells. It can return words and their positions from an image in memory or add an invisible text layer to a PDF.
+For **table values**, run `pdf_extract_tables input.pdf`. It can read a scanned cell next to a cell with selectable text. For a **searchable PDF**, use [the text-layer command](#cli-and-file-api) instead. You do not need to run both.
+
+## Fast cell preparation
+
+Suppose a price looks like `-12,50` but selecting it copies `12,50`. The minus sign may be a separate drawing. Trusting the text layer would silently reverse the sign.
+
+In `auto` mode, the extractor compares the boxes around PDF words with the visible marks inside each cell. A detached mark to the left can trigger OCR even when the words cover almost all the ink. The extractor keeps reliable words and skips confirmed blanks. Where words are missing or incomplete, it reads the cell image instead. If a cell seems empty, it can also look for faint text in the original grayscale image.
+
+This check cannot detect every wrong digit inside a plausible word box. Use [the trace](debugging.md#trace-files) to compare the original in 01, the cleaned image in 13 and the text source in 14. `--text-mode native` bypasses both ink checks and OCR.
+
+### Border profiles
+
+A thick border can look like `|`. Removing too wide a strip can erase a nearby digit. The cleaner follows the local width of confirmed borders and leaves the grid itself unchanged. A character touching a border can still lose strokes. Compare files 12 and 13 if this happens. See the [border cleanup experiment](experiments/borders.md).
+
+### Selective cell retries
+
+A doubtful reading can get up to two more attempts using different crops or thresholds. A higher confidence alone does not guarantee a better value. File 16 shows the first reading, 17 shows confidence and 18 shows which attempt won. Compare the winner with the original, not just the score.
+
+### Logical column profiles
+
+If a column usually contains numbers, `1O2` may deserve another look. It might also be a valid product code. Neighbors can prompt another OCR attempt but cannot replace `O` with `0`. The comparison uses the [physical grid](9_pdf_extract_tables_from_text_layer.md#logical-cell-ranges), not the position of a value in a row array. See [why retries must return actual readings](decisions/002-text-evidence.md).
+
+### Scan artifact retries
+
+A gray band crossing a character can change its shape. A band across blank paper is not enough to trigger a retry. The worker compares the original and corrected grayscale crops when a band affects visible strokes. Both alternatives must support the change. The correction does not change the grid, the original PDF or trusted PDF text.
+
+Compare files 01a–01c with 15a to see which cells actually got a retry. See [how to check a correction](experiments/grid.md#scan-artifact-checks).
 
 ## CLI and file API
 
+With the [Compose service](10_contributing.md#development-environment) running, choose one command:
+
 ```sh
-./build/bin/pdf_add_text_layer input.pdf
-# Alternative language selection in a fresh workspace:
-./build/bin/pdf_add_text_layer input.pdf eng
+docker compose exec -T pdf-tools pdf_add_text_layer documents/input.pdf
+# Alternative: English only, in a fresh workspace.
+docker compose exec -T pdf-tools pdf_add_text_layer documents/input.pdf eng
 ```
 
-Use a relative input path. Both examples write to `output/text_layer_docs/input.pdf`. Choose one example or use separate working directories. The tool never overwrites an existing file.
+Use a relative input path. Both examples write to `output/text_layer_docs/input.pdf`. The tool never overwrites an existing file.
 
 Install the Tesseract models for the languages you select. The default is `rus+eng`. To read English alone, pass `eng`.
 
 In protocol mode, set `options.languages` to one or more identifiers separated by `+`. Each identifier must contain at least one character. Use only ASCII letters, digits, and underscores.
 
-Header: [`src/ocr/pdf_add_text_layer.h`](../src/ocr/pdf_add_text_layer.h).
+[`text_layer_pdf_core`](../src/ocr/pdf_add_text_layer.h) provides `parsing::text_layer_pdf::process_pdf(input, languages = "rus+eng")`. It requires `qpdf` on `PATH`. The fast CLI links [cell recognition](../src/ocr/cell_recognition.h) directly and uses `rus+eng`. It has no language argument.
 
-`parsing::text_layer_pdf::process_pdf(input, languages = "rus+eng")` performs file-oriented OCR. It requires `qpdf` on PATH to assemble the invisible layers. The fast `pdf_extract_tables` pipeline uses the image API instead and fixes its language selection to `rus+eng`.
+The tool reads text outside cells and each readable cell once. It adds invisible text over the original pages, including blank pages. It does not remove existing text: running it on a searchable PDF can duplicate words. Rewriting the PDF can invalidate a digital signature. Keep the original.
 
-## Region discovery and cleanup
-
-1. Render at 300 DPI and detect rules with the shared 2% length policy.
-2. Find closed, approximately axis-aligned rectangular interior regions. Missing internal rules can produce merged cells; text spacing does not invent separators.
-3. Build an erasure mask from long rules (10% policy) and short rules restricted to an 8-pixel boundary band around confirmed cells.
-4. Dilate this selected mask with a 5×5 kernel, then paint it white in an OCR-only copy. This removes a bounded two-pixel fringe without expanding through arbitrary connected text.
-5. Cover cells in another copy and recognize the outside region using automatic page segmentation.
-6. Recognize each cell as a single text block, using the full image and a recognition rectangle so coordinates remain page-relative.
-
-Only the OCR copy changes. The final PDF keeps the original page image. The tool removes lines by shape, so it doesn’t discard every vertical bar. It can still damage characters on or near a line.
-
-## In-memory API
-
-```cpp
-std::vector<parsing::tables_to_json::Word> recognize_image(
-    const cv::Mat& bgr, tesseract::TessBaseAPI& ocr, int image_dpi = 300);
-```
-
-This function is in `parsing::text_layer_pdf`. The caller initializes `ocr` before calling and must not share it concurrently. Input must be a nonempty two-dimensional `CV_8UC3` BGR image with positive DPI. The input is not modified and no files or subprocesses are created.
-
-Each word includes UTF-8 text and a box measured in PDF points from the top left (`72 / image_dpi` points per pixel). Text outside cells comes first, then cell text. Use the boxes to find each word’s position, not the order of the words.
-
-The function clears recognition state and restores the original segmentation mode. You can reuse the engine. Pass the same image and DPI to `tables_to_json::extract_tables` along with the words.
-
-## PDF assembly
-
-The file-oriented path creates text-only region PDFs with Tesseract. `merge_regions` combines them pairwise through `qpdf`, carrying an unpaired layer forward when necessary. Balanced merging keeps form nesting logarithmic in region count, rather than building a deeply nested chain that readers may truncate.
-
-Per-page layers are assembled in page order and overlaid on the source PDF. Visible source content remains, including ruled lines; the cleanup image is not substituted. Blank pages are preserved. Temporary assembly files are removed during normal success or exception unwinding, and the final PDF is published only after assembly succeeds.
-
-The tool adds a layer without removing existing text. On a searchable PDF, this can duplicate text. Don’t use it if a digital signature must stay valid: it rewrites the PDF.
-
-## Limitations and errors
-
-- Broken/nonrectangular grids, strong skew, and borderless layouts may fall back to outside-region OCR without reliable cell separation.
-- Short line remnants can remain outside confirmed boundaries. Cleanup can also erase nearby character strokes.
-- Per-cell OCR and PDF overlays cost time and temporary disk space on dense pages; fast mode avoids overlay files but still performs region recognition.
-- Recognition depends on image quality, languages, and model version. Successful execution is not an accuracy guarantee.
-- Page dimensions/appearance are retained by overlaying the source, but word placement is limited by rasterization and recognition accuracy.
-- Missing models, unavailable/failing `qpdf`, invalid/locked PDFs, output conflicts, and OCR/write failures cause errors.
-
-## Tests
-
-[`tests/integration/test_pdf_add_text_layer.cpp`](../tests/integration/test_pdf_add_text_layer.cpp) uses generated grids and text to check ordinary/merged cells, outside text, bounding coordinates, blank pages, visible-image preservation, and overwrite prevention. It also checks balanced merging, line-fringe cleanup, short-boundary selection, and preservation of legitimate nearby strokes.
-
-```sh
-ctest --test-dir build -R '^pdf_add_text_layer\.' --output-on-failure
-```
-
-These are behavioral and geometric checks, not a benchmark tied to the contents of a particular PDF.
+If the command fails, check the selected language models, `qpdf`, temporary disk space and whether the output already exists. For an image already in memory, use [the C++ API](cpp.md#images-in-memory).

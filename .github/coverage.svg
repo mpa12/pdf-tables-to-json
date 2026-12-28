@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="145" height="20" role="img" aria-label="Line coverage: @COVERAGE@">
+  <title>Line coverage: @COVERAGE@</title>
+  <rect width="145" height="20" rx="3" fill="#555"/>
+  <path d="M91 0h51a3 3 0 0 1 3 3v14a3 3 0 0 1-3 3H91Z" fill="#226dae"/>
+  <g fill="white" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="11">
+    <text x="45.5" y="14">line coverage</text>
+    <text x="118" y="14">@COVERAGE@</text>
+  </g>
+</svg>
