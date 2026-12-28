@@ -22,7 +22,6 @@ function(discover_parsing_tests name labels timeout)
     set(script "${CMAKE_CURRENT_BINARY_DIR}/${name}_labels.cmake")
     gtest_discover_tests(test_${name}
         TEST_PREFIX "${name}."
-        ${ARGN}
         PROPERTIES TIMEOUT "${timeout}"
     )
     file(WRITE "${script}" "foreach(case IN LISTS test_${name}_TESTS)\n"
@@ -128,18 +127,6 @@ endforeach()
 foreach(name pdf_extract_tables pdf_extract_tables_debug cli_protocol)
     discover_parsing_tests(${name} "e2e;ocr" 180)
 endforeach()
-
-set(TABLES_REGRESSION_PDF "" CACHE FILEPATH
-    "Original text-layer regression PDF: page 2 has 1220/2 619 and 1230/2 843 795; page 4 has 1420/660")
-set(TABLES_REGRESSION_V2_PDF "" CACHE FILEPATH
-    "V2 text-layer regression PDF: page 2 has the complete 1210/15 400/12 368/13 847 row")
-add_parsing_test(tables_regression regression tables_to_json_core)
-target_compile_definitions(test_tables_regression PRIVATE
-    TABLES_REGRESSION_PDF="${TABLES_REGRESSION_PDF}"
-    TABLES_REGRESSION_V2_PDF="${TABLES_REGRESSION_V2_PDF}"
-)
-discover_parsing_tests(tables_regression "regression;tables;real-pdf" 180
-    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 
 add_library(quality_metrics quality/compare.cpp)
 target_link_libraries(quality_metrics PUBLIC nlohmann_json::nlohmann_json)

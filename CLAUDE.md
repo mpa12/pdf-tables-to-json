@@ -25,7 +25,7 @@ Compose mounts this checkout at `/project`; binaries are baked into the image, s
 
 See `docs/10_contributing.md` for Docker commands to run individual cases and `tests/README.md` for labels. Tests use GoogleTest and GoogleMock, linked only when `BUILD_TESTING` is enabled. `tests/CMakeLists.txt` registers individual cases through `gtest_discover_tests`; CTest names have the form `<test_name>.<suite>.<case>`. Use GoogleTest assertions and GoogleMock matchers rather than custom assertion helpers; production dependencies need not be mocked. Unit tests exercise in-memory algorithms; integration tests cover PDF/IO/OCR; e2e tests cover pipelines and the JSON protocol. Tests link core libraries rather than including implementation `.cpp` files. Synthetic fixtures need no files from `documents/`. Debug/protocol tests depend on adjacent built CLI binaries.
 
-The two real-PDF regression tests use `GTEST_SKIP()` unless configured with `-DTABLES_REGRESSION_PDF=/absolute/path/original.pdf` and/or `-DTABLES_REGRESSION_V2_PDF=/absolute/path/v2.pdf`. These require specific text-layer documents, not arbitrary PDFs; see `tests/regression/README.md`. `documents/` and `output/` are ignored local data.
+`documents/` and `output/` are ignored local data.
 
 ### Required C++ formatting check
 

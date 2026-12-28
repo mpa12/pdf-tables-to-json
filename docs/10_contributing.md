@@ -6,7 +6,7 @@
 
 Run commands from the repository root. Use Docker for local development. You don’t need to install CMake or PDF and OCR libraries on your machine.
 
-For a quick run, save your PDF as `documents/input.pdf`. After C++ changes, run the [formatting check](#formatting) before any project build, including Compose. The first build needs internet access to download dependencies and the OCR models pinned in the Dockerfile.
+For a quick run, save your PDF as `documents/input.pdf`. After C++ changes, run the [formatting check](#formatting) before any project build, including Compose. The first build needs internet access to download dependencies and the OCR models pinned in [fetch-ocr-models.sh](../scripts/fetch-ocr-models.sh).
 
 ```bash
 LOCAL_UID=$(id -u) LOCAL_GID=$(id -g) docker compose up -d --build
@@ -40,9 +40,8 @@ Tests use GoogleTest and GoogleMock and link core libraries, not implementation 
 - `tests/unit/`: algorithms and data structures in memory.
 - `tests/integration/`: PDF, filesystem, and OCR integration.
 - `tests/e2e/`: pipelines and the CLI JSON protocol.
-- `tests/regression/`: dedicated external PDF fixtures; these tests skip when fixtures are not configured.
 
-Generate test images and PDFs so tests run without `documents/`. Use standard assertions and matchers. Use RAII to clean up temporary files. When fixing a bug, add a test that reproduces it. See [test conventions](../tests/README.md) and [external regression fixtures](../tests/regression/README.md).
+Generate test images and PDFs so tests run without `documents/`. Use standard assertions and matchers. Use RAII to clean up temporary files. When fixing a bug, add a test that reproduces it. See [test conventions](../tests/README.md).
 
 ### Line coverage
 
@@ -161,6 +160,6 @@ Keep each pull request focused. Include:
 - Documentation updates for changed installation steps, options, or output contracts.
 - For OCR or table-detection changes, a reproducible synthetic case or a shareable document with expected and actual results. Do not upload confidential documents.
 
-Before submitting C++ changes, check formatting first, then run the native Docker build. Changes crossing the protocol boundary also need verification in the affected client repository. CI checks native tests and C++ formatting; external PDF regressions may remain skipped without their fixtures.
+Before submitting C++ changes, check formatting first, then run the native Docker build. Changes crossing the protocol boundary also need verification in the affected client repository. CI checks native tests and C++ formatting.
 
 For packaging changes, see the separate [Debian packaging guide](11_packaging.md).

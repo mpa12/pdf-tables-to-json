@@ -1,11 +1,8 @@
 FROM debian:bookworm-slim AS ocr-models
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
-RUN mkdir /models && for language in rus eng; do \
-    curl --fail --location --retry 3 \
-        "https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/e12c65a915945e4c28e237a9b52bc4a8f39a0cec/${language}.traineddata" \
-        -o "/models/${language}.traineddata" || exit 1; \
-    done
+COPY scripts/fetch-ocr-models.sh /tmp/
+RUN sh /tmp/fetch-ocr-models.sh /models
 
 FROM debian:bookworm-slim AS development
 

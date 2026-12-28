@@ -116,8 +116,9 @@ From the project root:
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel 2
-ctest --test-dir build --output-on-failure
 ```
+
+For the full test suite, follow the [native CTest instructions](11_packaging.md#build-locally). Exact OCR checks require the pinned models, not the distribution defaults.
 
 Tests use GoogleTest and GoogleMock, with individual cases discovered by CTest. These dependencies are only required with `BUILD_TESTING=ON` (the default) and are not installed into the runtime image. See [test commands and conventions](../tests/README.md).
 
@@ -129,7 +130,7 @@ cmake --install build --prefix "$HOME/.local"
 
 The installer provides executables, not a C++ SDK. It does not install headers or export CMake targets.
 
-- **OCR:** Install models for the languages you request. The Dockerfile pins Russian and English `tessdata_best` models. Other versions may produce different text.
+- **OCR:** Install models for the languages you request. Docker and package tests share the [pinned Russian and English `tessdata_best` models](../scripts/fetch-ocr-models.sh). Other versions may produce different text.
 - **Text layers and legacy debugging:** Put `qpdf` on `PATH` for `pdf_add_text_layer` and `pdf_extract_tables_debug --legacy`. Fast extraction and its default debug trace do not run `qpdf`.
 
 ## Calling C++ directly
@@ -142,4 +143,4 @@ Use the [Docker formatting check](10_contributing.md#formatting) before building
 
 ## Tests
 
-See [build and test](10_contributing.md#build-and-test) for Docker commands, the [test suite guide](../tests/README.md) for labels, and [regression fixtures](../tests/regression/README.md) for the two optional real PDFs.
+See [build and test](10_contributing.md#build-and-test) for Docker commands and the [test suite guide](../tests/README.md) for labels.

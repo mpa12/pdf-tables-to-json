@@ -1,3 +1,4 @@
+#include "debug/ocr_trace.h"
 #include "ocr/column_profile.h"
 #include "ocr/pdf_add_text_layer.h"
 #include "support/working_directory.h"
@@ -287,13 +288,28 @@ TEST(TextLayerImage, RetriesAmbiguousGlyphAndPreservesPageOffsets) {
             cv::Mat gray;
             cv::cvtColor(page, gray, cv::COLOR_BGRA2GRAY);
             cv::threshold(gray, gray, 180, 255, cv::THRESH_BINARY);
+            parsing::debug::CellTrace trace;
+            CellRegion region{cell};
+            region.trace = &trace;
             size_t calls;
-            const auto words = recognize_cells(gray, {{cell, false}}, engine, dpi, calls);
-            // The bilingual models give the small isolated glyph low confidence.
-            if (label == "Ж" && size == 28)
-                EXPECT_EQ(calls, 2u);
-            else
+            const auto words = recognize_cells(gray, {region}, engine, dpi, calls);
+            ASSERT_EQ(calls, trace.attempts.size());
+            if (label != "Ж") {
                 EXPECT_EQ(calls, label.empty() ? 0u : 1u);
+            } else if (size == 28) {
+                EXPECT_EQ(calls, 2u);
+            } else {
+                // Confidence for the larger isolated glyph varies across Tesseract versions.
+                ASSERT_FALSE(trace.attempts.empty());
+                const auto& first = trace.attempts.front();
+                EXPECT_EQ(calls > 1, first.doubtful);
+                if (calls > 1) {
+                    const auto& retry = trace.attempts[1];
+                    const bool confirmed =
+                        !retry.below_confidence && !retry.text.empty() && retry.text == first.text;
+                    EXPECT_EQ(calls, confirmed ? 2u : 3u);
+                }
+            }
             EXPECT_EQ(engine.GetPageSegMode(), tesseract::PSM_SPARSE_TEXT);
             std::string actual;
             for (const auto& word : words) {
