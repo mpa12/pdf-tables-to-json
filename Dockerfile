@@ -22,12 +22,22 @@ FROM development AS analysis
 RUN apt-get update && apt-get install -y --no-install-recommends clang-tidy-14 clang-format-14 \
     && rm -rf /var/lib/apt/lists/*
 
-FROM development AS build
+FROM development AS sources
 COPY CMakeLists.txt README.md ./
 COPY cmake cmake/
 COPY apps apps/
 COPY src src/
 COPY tests tests/
+
+FROM sources AS coverage
+RUN cmake -S . -B /build -DCMAKE_BUILD_TYPE=Debug \
+        -DCMAKE_CXX_FLAGS_DEBUG="-O0 --coverage -fprofile-update=atomic" \
+    && cmake --build /build --parallel 2 \
+    && ctest --test-dir /build --output-on-failure
+COPY .github/coverage.py ./
+CMD ["python3", "coverage.py"]
+
+FROM sources AS build
 RUN cmake -S . -B /build -DCMAKE_BUILD_TYPE=Release \
     && cmake --build /build --parallel 2 \
     && ctest --test-dir /build --output-on-failure \

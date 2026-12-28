@@ -1,42 +1,53 @@
-# Developer documentation
+# Extract your first table
 
-The library uses visible cell borders to find tables in PDFs. Fast extraction reuses PDF words when the ink supports them and runs Russian and English OCR where needed. It exports tables as JSON. In the examples, replace `input.pdf` with your own PDF and choose a new filename for `tables.json`.
+Use `pdf-tables-to-json` when you can see lines around the cells. The PDF can contain selectable text, scanned pages or both. The installed commands do not infer columns from spaces alone.
 
-## Contents
+## Run the extractor
 
-| Chapter | Guide | Purpose |
-|---|---|---|
-| 1 | [Build and usage](1_build_and_usage.md) | Build, run, or embed the C++ code |
-| 2 | [Architecture](2_architecture.md) | Understand modules, coordinates, and pipeline behavior |
-| 3 | [CLI JSON protocol](3_cli_json_protocol.md) | Integrate from another language or isolate concurrent jobs |
-| 4 | [Contrast](4_pdf_enhance_contrast.md) | Remove pale backgrounds |
-| 5 | [Denoising](5_pdf_denoise.md) | Remove small isolated marks |
-| 6 | [Deskewing and line visualization](6_pdf_deskew_and_pdf_highlight_lines.md) | Correct skew or inspect detected lines |
-| 7 | [Table-page detection](7_pdf_filter_table_pages.md) | Select pages containing ruled regions |
-| 8 | [OCR and text layers](8_pdf_add_text_layer.md) | Recognize text or create a searchable PDF |
-| 9 | [Table export](9_pdf_extract_tables_from_text_layer.md) | Reconstruct cells and understand the output schema |
-| 10 | [Contributing](10_contributing.md) | Set up development, run checks, and prepare pull requests |
-| 11 | [Debian packaging](11_packaging.md) | Build, install, and distribute native Debian packages |
-| 12 | [Quality measurements](12_quality.md) | Read page and OCR diagnostics and distinguish stability from accuracy |
-| 13 | [Performance](13_performance.md) | Compare wall time, peak memory and output across worker counts |
+[Install the CLI](../README.md#install-the-cli) or [use Docker](1_build_and_usage.md#docker). Replace `input.pdf` with your file:
 
-For PHP and Laravel integration, see the [PHP binding](https://github.com/mpa12/pdf-tables-to-json-php).
+```sh
+pdf_extract_tables input.pdf
+```
 
-See the [contributor guide](10_contributing.md) for Docker builds, tests, formatting, [local analysis](10_contributing.md#local-analysis) and C++ conventions.
+This prints JSON to the terminal. To save it, run `pdf_extract_tables input.pdf > tables.json` with a **new filename**. The shell clears an existing file before the command starts. Use the result only if the command exits with code `0`.
 
-## Choose a command
+## Read the result
 
-- To get JSON directly, run `pdf_extract_tables`.
-- To inspect extraction, run [`pdf_extract_tables_debug input.pdf`](1_build_and_usage.md#debug-pipeline). It writes 23 PDFs, the ordinary JSON result and a [diagnostic report](1_build_and_usage.md#debug-report). Use `--legacy` for the separate tools.
-- If the PDF already has readable text, run `pdf_extract_tables_from_text_layer`.
+Here is the image on page 3 of the [sample PDF](experiments/office.md#repeat-the-run). The first page has no table, so the extractor skips it. Page 3 becomes the second page kept for export.
 
-## Shared conventions
+![Scanned table with a heading spanning three columns, an empty cell and a two-line city name](assets/office-table.png)
 
-- Run build commands from the project root. Local executables are in `build/bin/`; installed and container executables can be invoked by name.
-- The fast CLI accepts absolute and relative paths. Other positional tools require **relative input paths** and write files under the working directory. For protocol requests, use **absolute paths** and a new workspace.
-- Tools refuse to overwrite files they create. If two inputs share a filename, use separate working directories or workspaces. When you redirect stdout with `>`, the shell clears any existing destination before the tool starts.
-- Keep the original PDF. Converting pages to images removes text layers, vector data and interactive features.
-- Check the exit code first. On success (code `0`), `pdf_extract_tables` prints `[]` if it exports no tables. If no pages match, `pdf_filter_table_pages` saves no PDF.
-- The tools need visible table borders. Check the results for missing or damaged borders, merged cells and OCR errors.
+This is the part of the output for that page, shown as a one-item array:
 
-See the [project overview](../README.md) for a shorter introduction. Detailed commands and test groups are maintained in the [build guide](1_build_and_usage.md).
+```json
+[
+  {"page": 2, "table": [
+    ["Цена"],
+    ["0012", "-12,50", ""],
+    ["Москва\nРоссия", "1 234,56", "789"]
+  ]}
+]
+```
+
+The heading appears once, not three times. The empty cell is `""`. All values are strings, so `0012` keeps its zeros and the two lines stay in one cell. [How to interpret page numbers and merged cells](9_pdf_extract_tables_from_text_layer.md#output-contract).
+
+The same page with `pdf_extract_tables input.pdf --text-mode native` gives:
+
+```json
+[{"page": 2, "table": [[""], ["", "", ""], ["", "", ""]]}]
+```
+
+The borders are still visible, but this page has no selectable words. `native` disables optical character recognition (OCR). Leave the default `auto` mode on for scans. Check important amounts and signs against the original even when the output looks plausible.
+
+## What to do next
+
+| I want to… | Read |
+|---|---|
+| Understand `[]`, missing rows or a wrong value | [Diagnose a result](debugging.md) |
+| Call the extractor from a program | [Direct CLI](1_build_and_usage.md#call-from-another-program) · [JSON protocol](3_cli_json_protocol.md) · [PHP and Laravel](https://github.com/mpa12/pdf-tables-to-json-php) · [C++](cpp.md) |
+| Keep just the pages with tables | [Page filtering](7_pdf_filter_table_pages.md) |
+| Make a scan searchable | [Add a text layer](8_pdf_add_text_layer.md#cli-and-file-api) |
+| Inspect a pale, noisy or tilted scan | [Contrast](4_pdf_enhance_contrast.md) · [Specks](5_pdf_denoise.md) · [Tilt and lines](6_pdf_deskew_and_pdf_highlight_lines.md) |
+| Change the extractor | [Architecture](2_architecture.md) · [Design decisions](decisions/README.md) · [Contributing](10_contributing.md) |
+| Evaluate a change | [Quality](12_quality.md) · [Performance](13_performance.md) · [Packaging](11_packaging.md) |

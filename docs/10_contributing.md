@@ -44,6 +44,17 @@ Tests use GoogleTest and GoogleMock and link core libraries, not implementation 
 
 Generate test images and PDFs so tests run without `documents/`. Use standard assertions and matchers. Use RAII to clean up temporary files. When fixing a bug, add a test that reproduces it. See [test conventions](../tests/README.md) and [external regression fixtures](../tests/regression/README.md).
 
+### Line coverage
+
+The README badge shows the percentage of executable lines in `src/` and `apps/` that the tests run. The coverage build uses GCC and gcov without optimization. It counts each line once, even when several binaries include the same header. Tests and third-party code do not count toward the total.
+
+```bash
+docker build --target coverage --progress plain -t pdf-tools:coverage .
+docker run --rm --network none pdf-tools:coverage
+```
+
+After a successful [Build and test](https://github.com/mpa12/pdf-tables-to-json/actions/workflows/ci.yml) run on the default branch, GitHub Actions creates or updates `coverage.svg` on the `coverage-badge` branch. Only the publishing job needs write access to that branch. You can also run the workflow manually on another branch to check coverage without updating the badge.
+
 ## Formatting
 
 After adding, editing or renaming C++ files, **check formatting after the last edit and before building the project**. The `analysis` stage adds clang-format 14 and clang-tidy 14 to `development`. Neither stage contains the checkout. Mount it at `/src`, including `.clang-format` and `.clang-tidy`. No configured build is needed for formatting.
@@ -61,7 +72,7 @@ docker run --rm --network none -u "$(id -u):$(id -g)" -v "$PWD:/src" \
 docker run --rm --network none -v "$PWD:/src:ro" pdf-tools:analysis cmake -P cmake/Format.cmake
 ```
 
-The [full formatting command](1_build_and_usage.md#code-style-checks) with `-DFIX=ON` can change unrelated files. Review changes and rerun the check. A successful build does not replace it.
+The full command `cmake -DFIX=ON -P cmake/Format.cmake` inside a writable analysis container can change unrelated files in `apps/`, `src/` and `tests/`. Review changes and rerun the check. A successful build does not replace it.
 
 ## Local analysis
 
@@ -129,6 +140,8 @@ Preserve these public contracts:
 - File-oriented tools do not overwrite existing outputs. Positional file tools require relative inputs. The fast CLI also accepts absolute inputs. Protocol paths are absolute.
 - OCR words and images must use the same transformed coordinate frame and DPI. OCR engines are worker-local, never shared concurrently.
 - The default debug trace must preserve the one-worker fast result. Legacy debug mode can produce different OCR text.
+
+For changes to extraction behavior, check the [design decisions](decisions/README.md) and [compare the output](12_quality.md) with a baseline. To claim better accuracy, use independently checked labels. Record new trade-offs with the decision and put reproducible measurements in `docs/experiments/`.
 
 Before adding an operation or option, read the [architecture](2_architecture.md) and [protocol contract](3_cli_json_protocol.md). Update these parts together:
 
