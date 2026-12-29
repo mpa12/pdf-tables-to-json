@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 375" role="img" aria-labelledby="title desc"><title id="title">Cell accuracy and cold latency</title><desc id="desc">Higher means more exact cells on dev. Further left means a shorter median on common CI pages.</desc><style>
+text {font: 15px sans-serif; fill: #20252b}
+.heading {font-size: 19px; font-weight: bold}
+.note {font-size: 13px; fill: #505a68}
+.paper {fill: #ffffff}
+.mark {fill: #2a78d6}
+.dot {stroke: #ffffff; stroke-width: 2}
+.grid {stroke: #dce1e7; fill: none}
+@media (prefers-color-scheme: dark) {
+  .paper {fill: #1a1a19}
+  text {fill: #f0efec}
+  .note {fill: #c3c2b7}
+  .mark {fill: #3987e5}
+  .dot {stroke: #1a1a19}
+  .grid {stroke: #454544}
+}
+@media print, (forced-colors: active) {
+  .mark {fill: url(#hatch)}
+}
+</style><defs><pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse"><path d="M0 5L5 0" stroke="currentColor" stroke-width="2" /></pattern></defs><rect class="paper" width="100%" height="100%" rx="10" /><text x="22" y="32" class="heading" text-anchor="start">Cell accuracy and cold latency</text><text x="22" y="55" class="note" text-anchor="start">Higher means more exact cells on dev. Further left means a shorter median on common CI pages.</text><path class="grid" d="M72 308h430" /><text x="61" y="312" class="note" text-anchor="end">0%</text><text x="72.0" y="332" class="note" text-anchor="middle">0</text><path class="grid" d="M72 253h430" /><text x="61" y="257" class="note" text-anchor="end">25%</text><text x="179.5" y="332" class="note" text-anchor="middle">1500</text><path class="grid" d="M72 198h430" /><text x="61" y="202" class="note" text-anchor="end">50%</text><text x="287.0" y="332" class="note" text-anchor="middle">3000</text><path class="grid" d="M72 143h430" /><text x="61" y="147" class="note" text-anchor="end">75%</text><text x="394.5" y="332" class="note" text-anchor="middle">4500</text><path class="grid" d="M72 88h430" /><text x="61" y="92" class="note" text-anchor="end">100%</text><text x="502.0" y="332" class="note" text-anchor="middle">6000</text><text x="287" y="357" class="note" text-anchor="middle">Median cold latency (ms)</text><g><title>pdf-tables-to-json: 79.51%, 525.30 ms</title><rect x="98" y="121" width="24" height="24" fill="transparent" /><circle cx="110" cy="133" r="6" class="mark dot" /><text x="110" y="121" class="" text-anchor="middle">1</text></g><text x="544" y="133" class="" text-anchor="start">1.  pdf-tables-to-json</text><g><title>PyMuPDF: 32.59%, 319.54 ms</title><rect x="83" y="224" width="24" height="24" fill="transparent" /><circle cx="95" cy="236" r="6" class="mark dot" /><text x="95" y="224" class="" text-anchor="middle">2</text></g><text x="544" y="173" class="" text-anchor="start">2.  PyMuPDF</text><g><title>pdfplumber: 32.35%, 372.64 ms</title><rect x="87" y="225" width="24" height="24" fill="transparent" /><circle cx="99" cy="237" r="6" class="mark dot" /><text x="99" y="259" class="" text-anchor="middle">3</text></g><text x="544" y="213" class="" text-anchor="start">3.  pdfplumber</text><g><title>Camelot: 39.75%, 982.65 ms</title><rect x="130" y="209" width="24" height="24" fill="transparent" /><circle cx="142" cy="221" r="6" class="mark dot" /><text x="142" y="209" class="" text-anchor="middle">4</text></g><text x="544" y="253" class="" text-anchor="start">4.  Camelot</text><g><title>PaddleOCR: 43.70%, 5432.18 ms</title><rect x="449" y="200" width="24" height="24" fill="transparent" /><circle cx="461" cy="212" r="6" class="mark dot" /><text x="461" y="200" class="" text-anchor="middle">5</text></g><text x="544" y="293" class="" text-anchor="start">5.  PaddleOCR</text></svg>

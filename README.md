@@ -4,7 +4,7 @@
 
 Extract tables with visible cell borders from digital and scanned PDFs as JSON. The tools run locally. They read selectable text and use Russian and English OCR when needed.
 
-[Install](docs/getting-started/installation.md) · [Quickstart](docs/getting-started/quickstart.md) · [Examples](docs/examples/README.md) · [Documentation](docs/README.md) · [PHP and Laravel](https://github.com/mpa12/pdf-tables-to-json-php)
+[Install](docs/getting-started/installation.md) · [Quickstart](docs/getting-started/quickstart.md) · [Examples](docs/examples/README.md) · [Benchmarks](#benchmarks) · [Documentation](docs/README.md) · [PHP and Laravel](https://github.com/mpa12/pdf-tables-to-json-php)
 
 ## Extract tables
 
@@ -32,6 +32,26 @@ Each table has a `page` number and a `table` array of rows. Values are strings, 
 
 > [!NOTE]
 > The CLI needs visible cell borders. It does not infer columns from spaces alone. Check important numbers against the original, especially on [scanned pages](docs/examples/README.md#scanned-balance-sheet).
+
+<!-- benchmark:start -->
+
+## Benchmarks
+
+5 default CPU workflows · 35 synthetic PDFs · 33 tables · 405 reference cells · 2026-12-29
+
+| Library | Exact cells ↑ | Exact numbers ↑ | Cold median ↓ | Cold peak ↓ |
+| --- | --- | --- | --- | --- |
+| pdf-tables-to-json | 79.5% | 79.6% | 525 ms | 179.8 MiB |
+| PyMuPDF | 32.6% | 28.3% | 320 ms | 43.7 MiB |
+| pdfplumber | 32.3% | 28.3% | 373 ms | 32.9 MiB |
+| Camelot | 39.8% | 38.1% | 983 ms | 129.3 MiB |
+| PaddleOCR | 43.7% | 61.1% | 5.43 s | 846.9 MiB |
+
+Quality: 37 dev pages. Timing: 10 of those pages (5 repetitions). Host exclusivity was not verified. OCR support varies by workflow.
+
+[Full benchmark and methodology](docs/benchmark/README.md)
+
+<!-- benchmark:end -->
 
 ## Use your own PDF
 

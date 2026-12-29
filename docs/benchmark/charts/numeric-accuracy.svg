@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 286" role="img" aria-labelledby="title desc"><title id="title">Exact numeric cells</title><desc id="desc">Numeric strings only · 0 to 100% · higher is better</desc><style>
+text {font: 15px sans-serif; fill: #20252b}
+.heading {font-size: 19px; font-weight: bold}
+.note {font-size: 13px; fill: #505a68}
+.paper {fill: #ffffff}
+.mark {fill: #2a78d6}
+.dot {stroke: #ffffff; stroke-width: 2}
+.grid {stroke: #dce1e7; fill: none}
+@media (prefers-color-scheme: dark) {
+  .paper {fill: #1a1a19}
+  text {fill: #f0efec}
+  .note {fill: #c3c2b7}
+  .mark {fill: #3987e5}
+  .dot {stroke: #1a1a19}
+  .grid {stroke: #454544}
+}
+@media print, (forced-colors: active) {
+  .mark {fill: url(#hatch)}
+}
+</style><defs><pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse"><path d="M0 5L5 0" stroke="currentColor" stroke-width="2" /></pattern></defs><rect class="paper" width="100%" height="100%" rx="10" /><text x="22" y="32" class="heading" text-anchor="start">Exact numeric cells</text><text x="22" y="55" class="note" text-anchor="start">Numeric strings only · 0 to 100% · higher is better</text><g><title>pdf-tables-to-json: 79.6%</title><rect x="16" y="70" width="788" height="40" fill="transparent" /><text x="22" y="95" class="" text-anchor="start">pdf-tables-to-json</text><text x="795" y="95" class="" text-anchor="end">79.6%</text><path class="grid" d="M200 90h478" /><path d="M200 82h376.708q4 0 4 4v8q0 4 -4 4H200Z" class="mark" /></g><g><title>PyMuPDF: 28.3%</title><rect x="16" y="110" width="788" height="40" fill="transparent" /><text x="22" y="135" class="" text-anchor="start">PyMuPDF</text><text x="795" y="135" class="" text-anchor="end">28.3%</text><path class="grid" d="M200 130h478" /><path d="M200 122h131.363q4 0 4 4v8q0 4 -4 4H200Z" class="mark" /></g><g><title>pdfplumber: 28.3%</title><rect x="16" y="150" width="788" height="40" fill="transparent" /><text x="22" y="175" class="" text-anchor="start">pdfplumber</text><text x="795" y="175" class="" text-anchor="end">28.3%</text><path class="grid" d="M200 170h478" /><path d="M200 162h131.363q4 0 4 4v8q0 4 -4 4H200Z" class="mark" /></g><g><title>Camelot: 38.1%</title><rect x="16" y="190" width="788" height="40" fill="transparent" /><text x="22" y="215" class="" text-anchor="start">Camelot</text><text x="795" y="215" class="" text-anchor="end">38.1%</text><path class="grid" d="M200 210h478" /><path d="M200 202h177.894q4 0 4 4v8q0 4 -4 4H200Z" class="mark" /></g><g><title>PaddleOCR: 61.1%</title><rect x="16" y="230" width="788" height="40" fill="transparent" /><text x="22" y="255" class="" text-anchor="start">PaddleOCR</text><text x="795" y="255" class="" text-anchor="end">61.1%</text><path class="grid" d="M200 250h478" /><path d="M200 242h287.876q4 0 4 4v8q0 4 -4 4H200Z" class="mark" /></g></svg>

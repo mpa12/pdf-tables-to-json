@@ -19,6 +19,7 @@ Start with `pdf_extract_tables input.pdf`. The command prints a JSON array. You 
 | I want to… | Read |
 |---|---|
 | Run the extractor locally | [Debian or Ubuntu](getting-started/installation.md) · [Docker](getting-started/installation.md#docker) · [Build from source](getting-started/installation.md#build-and-runtime-requirements) |
+| Compare extraction accuracy, speed and memory use across libraries | [Benchmarks and methodology](benchmark/README.md) |
 | Choose between PDF text and OCR | [Compare two reports](examples/README.md) · [Text modes](reference/cli.md#text-modes) |
 | Understand a missing table or a wrong number | [Visual debugging](guides/visual-debugging.md) · [Common questions](faq.md) |
 | See how a page turns into cells | [How extraction works](guides/how-it-works.md) |

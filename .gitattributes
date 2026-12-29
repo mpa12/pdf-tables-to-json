@@ -1,0 +1,3 @@
+# Keep the benchmark checksums valid across Git line-ending settings.
+docs/benchmark/** -text
+docs/benchmark/data/*.csv whitespace=cr-at-eol

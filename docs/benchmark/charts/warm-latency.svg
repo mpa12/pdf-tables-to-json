@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 246" role="img" aria-labelledby="title desc"><title id="title">Warm latency</title><desc id="desc">Median per page · lower is better</desc><style>
+text {font: 15px sans-serif; fill: #20252b}
+.heading {font-size: 19px; font-weight: bold}
+.note {font-size: 13px; fill: #505a68}
+.paper {fill: #ffffff}
+.mark {fill: #2a78d6}
+.dot {stroke: #ffffff; stroke-width: 2}
+.grid {stroke: #dce1e7; fill: none}
+@media (prefers-color-scheme: dark) {
+  .paper {fill: #1a1a19}
+  text {fill: #f0efec}
+  .note {fill: #c3c2b7}
+  .mark {fill: #3987e5}
+  .dot {stroke: #1a1a19}
+  .grid {stroke: #454544}
+}
+@media print, (forced-colors: active) {
+  .mark {fill: url(#hatch)}
+}
+</style><defs><pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse"><path d="M0 5L5 0" stroke="currentColor" stroke-width="2" /></pattern></defs><rect class="paper" width="100%" height="100%" rx="10" /><text x="22" y="32" class="heading" text-anchor="start">Warm latency</text><text x="22" y="55" class="note" text-anchor="start">Median per page · lower is better</text><g><title>PyMuPDF: 3.78 ms</title><rect x="16" y="70" width="788" height="40" fill="transparent" /><text x="22" y="95" class="" text-anchor="start">PyMuPDF</text><text x="795" y="95" class="" text-anchor="end">3.78 ms</text><path class="grid" d="M200 90h478" /><path d="M200 82h0.000q1.3972692936618476 0 1.3972692936618476 1.3972692936618476v13.205461412676305q0 1.3972692936618476 -1.3972692936618476 1.3972692936618476H200Z" class="mark" /></g><g><title>pdfplumber: 6.61 ms</title><rect x="16" y="110" width="788" height="40" fill="transparent" /><text x="22" y="135" class="" text-anchor="start">pdfplumber</text><text x="795" y="135" class="" text-anchor="end">6.61 ms</text><path class="grid" d="M200 130h478" /><path d="M200 122h0.000q2.446446385672114 0 2.446446385672114 2.446446385672114v11.10710722865577q0 2.446446385672114 -2.446446385672114 2.446446385672114H200Z" class="mark" /></g><g><title>Camelot: 158 ms</title><rect x="16" y="150" width="788" height="40" fill="transparent" /><text x="22" y="175" class="" text-anchor="start">Camelot</text><text x="795" y="175" class="" text-anchor="end">158 ms</text><path class="grid" d="M200 170h478" /><path d="M200 162h54.559q4 0 4 4v8q0 4 -4 4H200Z" class="mark" /></g><g><title>PaddleOCR: 1.29 s</title><rect x="16" y="190" width="788" height="40" fill="transparent" /><text x="22" y="215" class="" text-anchor="start">PaddleOCR</text><text x="795" y="215" class="" text-anchor="end">1.29 s</text><path class="grid" d="M200 210h478" /><path d="M200 202h474.000q4 0 4 4v8q0 4 -4 4H200Z" class="mark" /></g></svg>
