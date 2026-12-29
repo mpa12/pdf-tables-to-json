@@ -47,8 +47,8 @@ Json read_json(const fs::path& path, const char* code) {
         throw Failure(code, e.what());
     }
 }
-void run_legacy(const fs::path& executable, const fs::path& workspace,
-                std::vector<std::string> arguments, bool capture) {
+void run_positional(const fs::path& executable, const fs::path& workspace,
+                    std::vector<std::string> arguments, bool capture) {
     arguments.insert(arguments.begin(), executable.string());
     std::vector<char*> argv;
     for (auto& argument : arguments) argv.push_back(argument.data());
@@ -77,7 +77,7 @@ void run_legacy(const fs::path& executable, const fs::path& workspace,
             throw std::system_error(errno, std::generic_category(), "Cannot wait for CLI worker");
     }
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
-        throw Failure("processing_error", "Legacy worker failed; see stderr for diagnostics.");
+        throw Failure("processing_error", "CLI worker failed; see stderr for diagnostics.");
 }
 void publish(const fs::path& source, const fs::path& destination) {
     // Write a sibling temporary first, then atomically link without replacing any entry.
@@ -111,6 +111,8 @@ Json execute(const Json& request, const std::string& op) {
     const Json options = request.value("options", Json::object());
     require(options.is_object(), "options must be an object.");
     std::set<std::string> allowed;
+    const bool debug = op == "pdf_extract_tables_debug";
+    if (debug) allowed = {"textMode"};
     if (op == "pdf_extract_tables") allowed = {"workers", "textMode"};
     if (op == "pdf_enhance_contrast") allowed = {"threshold"};
     if (op == "pdf_denoise") allowed = {"maxArea", "threshold"};
@@ -151,15 +153,12 @@ Json execute(const Json& request, const std::string& op) {
     const std::string filename = "document.pdf";
     const fs::path staged = fs::path("input") / filename;
     fs::copy_file(input, workspace / staged);
-    std::vector<std::string> arguments;
-    if (op == "pdf_extract_tables_debug") arguments.emplace_back("--legacy");
-    arguments.push_back(staged.string());
-    if (op == "pdf_extract_tables") {
+    std::vector<std::string> arguments{staged.string()};
+    if (op == "pdf_extract_tables")
         arguments.push_back(std::to_string(options.value("workers", 2)));
-        if (options.contains("textMode")) {
-            arguments.emplace_back("--text-mode");
-            arguments.push_back(options.at("textMode").get<std::string>());
-        }
+    if (options.contains("textMode")) {
+        arguments.emplace_back("--text-mode");
+        arguments.push_back(options.at("textMode").get<std::string>());
     }
     if (op == "pdf_enhance_contrast")
         arguments.push_back(std::to_string(options.value("threshold", 180)));
@@ -169,7 +168,8 @@ Json execute(const Json& request, const std::string& op) {
     }
     if (op == "pdf_add_text_layer")
         arguments.push_back(options.value("languages", std::string("rus+eng")));
-    run_legacy(fs::canonical("/proc/self/exe"), workspace, arguments, op == "pdf_extract_tables");
+    run_positional(fs::canonical("/proc/self/exe"), workspace, arguments,
+                   op == "pdf_extract_tables");
     Json response{{"protocolVersion", 1}, {"status", "ok"}, {"artifacts", Json::object()}};
     const std::map<std::string, std::string> directories{
         {"pdf_enhance_contrast", "contrast_docs"},
@@ -180,51 +180,41 @@ Json execute(const Json& request, const std::string& op) {
         {"pdf_add_text_layer", "text_layer_docs"},
         {"pdf_extract_tables_from_text_layer", "json_docs"}};
     fs::path result;
-    if (op == "pdf_extract_tables_debug") {
-        response["data"] = Json::array();
-        for (const auto& stage :
-             std::vector<std::pair<std::string, std::string>>{{"contrast", "contrast_docs"},
-                                                              {"denoise", "denoise_docs"},
-                                                              {"rotated", "rotated_docs"},
-                                                              {"detected", "detect_tables_docs"},
-                                                              {"textLayer", "text_layer_docs"},
-                                                              {"json", "json_docs"}}) {
-            const auto path = workspace / "output" / stage.second /
-                              (stage.first == "json" ? "document.json" : filename);
-            if (fs::is_regular_file(path)) response["artifacts"][stage.first] = path.string();
-        }
-        response["hasTables"] = response["artifacts"].contains("detected");
-        if (response["artifacts"].contains("json")) {
-            result = response["artifacts"]["json"].get<std::string>();
-            response["data"] = read_json(result, "processing_error");
-        }
+    if (debug) {
+        const auto run = workspace / "output/debug" / staged.stem();
+        const auto report = run / "report.json";
+        const auto pdf = run / "19_final_result.pdf";
+        result = run / "20_result.json";
+        if (!fs::is_regular_file(report) || !fs::is_regular_file(pdf))
+            throw Failure("processing_error", "Expected debug output is missing.");
+        response["artifacts"]["report"] = report.string();
+        response["artifacts"]["pdf"] = pdf.string();
+        // A retained page can have no exportable cells. Skip the large per-page details.
+        const auto summary = Json::parse(
+            std::ifstream(report), [](int depth, Json::parse_event_t event, Json& value) {
+                return depth != 1 || event != Json::parse_event_t::key || value != "pages";
+            });
+        response["hasTables"] = summary.at("retainedPages").get<std::size_t>() > 0;
+    } else if (op == "pdf_extract_tables") {
+        result = workspace / "result.json";
     } else {
-        result =
-            op == "pdf_extract_tables"
-                ? workspace / "result.json"
-                : workspace / "output" / directories.at(op) /
-                      (op == "pdf_extract_tables_from_text_layer" ? "document.json" : filename);
-        if (op == "pdf_filter_table_pages") {
-            response["hasTables"] = fs::is_regular_file(result);
-            if (!response["hasTables"].get<bool>()) result.clear();
-        }
-        if (!result.empty()) {
-            if (!fs::is_regular_file(result))
-                throw Failure("processing_error", "Expected output is missing.");
-            response["artifacts"]["output"] = result.string();
-            if (op == "pdf_extract_tables" || op == "pdf_extract_tables_from_text_layer") {
-                response["data"] = read_json(result, "processing_error");
-                if (!response["data"].is_array())
-                    throw Failure("processing_error", "Expected an output array.");
-                response["hasTables"] = !response["data"].empty();
-            }
-        }
+        result = workspace / "output" / directories.at(op) /
+                 (op == "pdf_extract_tables_from_text_layer" ? "document.json" : filename);
     }
-    if (!output.empty() && !result.empty()) {
-        publish(result, output);
-        response["artifacts"][op == "pdf_extract_tables_debug" ? "json" : "output"] =
-            output.string();
+    if (op == "pdf_filter_table_pages") {
+        response["hasTables"] = fs::is_regular_file(result);
+        if (!response["hasTables"].get<bool>()) return response;
     }
+    if (!fs::is_regular_file(result))
+        throw Failure("processing_error", "Expected output is missing.");
+    if (debug || op == "pdf_extract_tables" || op == "pdf_extract_tables_from_text_layer") {
+        response["data"] = read_json(result, "processing_error");
+        if (!response["data"].is_array())
+            throw Failure("processing_error", "Expected an output array.");
+        if (!debug) response["hasTables"] = !response["data"].empty();
+    }
+    if (!output.empty()) publish(result, output);
+    response["artifacts"][debug ? "json" : "output"] = (output.empty() ? result : output).string();
     return response;
 }
 } // namespace

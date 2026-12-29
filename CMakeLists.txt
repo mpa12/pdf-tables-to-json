@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(pdf_tools VERSION 0.6.0 LANGUAGES CXX)
+project(pdf_tools VERSION 0.7.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -36,25 +36,25 @@ add_library(raster_writer src/pdf/raster_writer.cpp)
 target_include_directories(raster_writer PUBLIC src)
 target_link_libraries(raster_writer PUBLIC PkgConfig::OPENCV PkgConfig::CAIRO PRIVATE pdf_render parsing_io)
 
-function(add_tool command name directory)
-    add_library(${name}_core src/${directory}/${command}.cpp ${ARGN})
+function(add_tool command name)
+    add_library(${name}_core ${ARGN})
     target_link_libraries(${name}_core PUBLIC parsing_io)
     add_executable(${command} apps/${command}.cpp)
     target_link_libraries(${command} PRIVATE ${name}_core cli_protocol)
     install(TARGETS ${command} RUNTIME DESTINATION bin)
 endfunction()
-add_tool(pdf_deskew rotate_pdf pdf src/image/pdf_deskew.cpp)
-add_tool(pdf_enhance_contrast contrast_pdf pdf src/image/pdf_enhance_contrast.cpp)
-add_tool(pdf_denoise denoise_pdf pdf src/image/pdf_denoise.cpp)
-add_tool(pdf_highlight_lines red_lines_pdf pdf src/image/pdf_highlight_lines.cpp)
-add_tool(pdf_filter_table_pages detect_tables_pdf tables)
+add_tool(pdf_deskew rotate_pdf src/pdf/pdf_deskew.cpp src/image/pdf_deskew.cpp)
+add_tool(pdf_enhance_contrast contrast_pdf src/pdf/pdf_enhance_contrast.cpp src/image/pdf_enhance_contrast.cpp)
+add_tool(pdf_denoise denoise_pdf src/pdf/pdf_denoise.cpp src/image/pdf_denoise.cpp)
+add_tool(pdf_highlight_lines red_lines_pdf src/pdf/pdf_highlight_lines.cpp src/image/pdf_highlight_lines.cpp)
+add_tool(pdf_filter_table_pages detect_tables_pdf src/tables/pdf_filter_table_pages.cpp)
 foreach(name rotate_pdf contrast_pdf denoise_pdf red_lines_pdf detect_tables_pdf)
     target_link_libraries(${name}_core PUBLIC raster_writer PkgConfig::POPPLER)
 endforeach()
 foreach(name rotate_pdf red_lines_pdf detect_tables_pdf)
     target_link_libraries(${name}_core PUBLIC line_detection)
 endforeach()
-add_tool(pdf_extract_tables_from_text_layer tables_to_json tables src/tables/rule_repair.cpp
+add_tool(pdf_extract_tables_from_text_layer tables_to_json src/tables/pdf_extract_tables_from_text_layer.cpp src/tables/rule_repair.cpp
     src/tables/table_structure.cpp src/tables/table_rotation.cpp)
 target_link_libraries(tables_to_json_core PUBLIC line_detection quarter_turn pdf_render)
 add_library(cell_recognition src/ocr/cell_recognition.cpp src/ocr/border_cleanup.cpp src/debug/ocr_trace.cpp
@@ -63,14 +63,14 @@ add_library(cell_recognition src/ocr/cell_recognition.cpp src/ocr/border_cleanup
     src/ocr/tesseract_utils.cpp)
 target_include_directories(cell_recognition PUBLIC src)
 target_link_libraries(cell_recognition PUBLIC tables_to_json_core PkgConfig::OCR)
-add_tool(pdf_add_text_layer text_layer_pdf ocr)
+add_tool(pdf_add_text_layer text_layer_pdf src/ocr/pdf_add_text_layer.cpp)
 target_link_libraries(text_layer_pdf_core PUBLIC cell_recognition PRIVATE pdf_render)
 find_package(Threads REQUIRED)
-add_tool(pdf_extract_tables_debug process_pdf_debug pipeline src/debug/trace_pdf.cpp
+add_tool(pdf_extract_tables_debug process_pdf_debug src/debug/trace_pdf.cpp
     src/debug/stage_pdf.cpp src/debug/geometry_pdf.cpp src/debug/table_overlay.cpp
     src/debug/ocr_pdf.cpp src/debug/ocr_labels.cpp src/debug/report.cpp src/debug/final_pdf.cpp)
 target_link_libraries(process_pdf_debug_core PUBLIC process_pdf_core PRIVATE raster_writer)
-add_tool(pdf_extract_tables process_pdf pipeline src/pipeline/page_processing.cpp
+add_tool(pdf_extract_tables process_pdf src/pipeline/pdf_extract_tables.cpp src/pipeline/page_processing.cpp
     src/pipeline/grid_selection.cpp src/pipeline/text_layer_analysis.cpp src/pipeline/cell_coverage.cpp
     src/pipeline/table_orientation.cpp
     src/image/binarization.cpp src/image/scan_artifacts.cpp src/image/scan_correction.cpp
