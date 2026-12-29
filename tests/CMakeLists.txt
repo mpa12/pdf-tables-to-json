@@ -115,15 +115,11 @@ discover_parsing_tests(debug_ocr "e2e;ocr" 180)
 add_parsing_test(page_processing e2e process_pdf_core PkgConfig::CAIRO)
 discover_parsing_tests(page_processing "e2e;ocr" 180)
 add_parsing_test(pdf_extract_tables_debug e2e process_pdf_debug_core PkgConfig::CAIRO PkgConfig::POPPLER nlohmann_json::nlohmann_json)
-add_dependencies(test_pdf_extract_tables_debug pdf_enhance_contrast pdf_denoise pdf_deskew pdf_filter_table_pages
-                 pdf_add_text_layer pdf_extract_tables_from_text_layer)
 add_parsing_test(cli_protocol e2e process_pdf_core nlohmann_json::nlohmann_json PkgConfig::CAIRO pdf_render raster_writer)
 add_dependencies(test_cli_protocol pdf_deskew pdf_enhance_contrast pdf_denoise pdf_highlight_lines pdf_filter_table_pages
                  pdf_add_text_layer pdf_extract_tables_from_text_layer pdf_extract_tables pdf_extract_tables_debug)
-target_compile_definitions(test_cli_protocol PRIVATE PDF_TOOLS_VERSION="${PROJECT_VERSION}")
-foreach(name cli_protocol pdf_extract_tables_debug)
-    target_compile_definitions(test_${name} PRIVATE PARSING_TEST_BINARY_DIR="$<TARGET_FILE_DIR:pdf_extract_tables>")
-endforeach()
+target_compile_definitions(test_cli_protocol PRIVATE PDF_TOOLS_VERSION="${PROJECT_VERSION}"
+                           PARSING_TEST_BINARY_DIR="$<TARGET_FILE_DIR:pdf_extract_tables>")
 foreach(name pdf_extract_tables pdf_extract_tables_debug cli_protocol)
     discover_parsing_tests(${name} "e2e;ocr" 180)
 endforeach()

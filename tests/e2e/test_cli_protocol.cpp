@@ -128,6 +128,7 @@ class CliProtocolOperation : public CliProtocol, public testing::WithParamInterf
 TEST_P(CliProtocolOperation, BlankInputAndRequestValidation) {
     const std::string op = GetParam();
     auto req = request(pdf);
+    if (op == "pdf_extract_tables_debug") req["output"] = (root / "empty.json").string();
     if (op == "pdf_add_text_layer") req["options"]["languages"] = "eng";
     Json response;
     ASSERT_NO_FATAL_FAILURE(invoke(op, req, "", response));
@@ -141,7 +142,9 @@ TEST_P(CliProtocolOperation, BlankInputAndRequestValidation) {
     if (op == "pdf_extract_tables_debug") {
         EXPECT_EQ(response["data"], Json::array());
         EXPECT_EQ(response["hasTables"], false);
-        EXPECT_EQ(response["artifacts"].size(), 3U);
+        EXPECT_EQ(response["artifacts"]["json"], req["output"]);
+        EXPECT_EQ(Json::parse(std::ifstream(root / "empty.json")), Json::array());
+        req.erase("output");
     }
     ASSERT_NO_FATAL_FAILURE(invoke(op, req, "invalid_request", response)); // Single-use workspace.
     req = request(pdf);
@@ -149,7 +152,10 @@ TEST_P(CliProtocolOperation, BlankInputAndRequestValidation) {
     ASSERT_NO_FATAL_FAILURE(invoke(op, req, "invalid_request", response));
     if (op != "pdf_extract_tables") {
         req = request(pdf);
-        req["options"]["textMode"] = "native";
+        if (op == "pdf_extract_tables_debug")
+            req["options"]["workers"] = 1;
+        else
+            req["options"]["textMode"] = "native";
         ASSERT_NO_FATAL_FAILURE(invoke(op, req, "invalid_request", response));
     }
     req = request(pdf);
@@ -226,6 +232,15 @@ TEST_F(CliProtocol, TextModesMatchCoreFastTraceAndProtocol) {
         EXPECT_EQ(report.at("ocrCells"), native ? 0 : 1);
         fs::rename(run, run.parent_path() / option);
 
+        auto debug_req = request(input);
+        debug_req["options"]["textMode"] = option;
+        Json debug;
+        ASSERT_NO_FATAL_FAILURE(invoke("pdf_extract_tables_debug", debug_req, "", debug));
+        EXPECT_EQ(debug.at("data"), expected);
+        const auto report_path = debug.at("artifacts").at("report").get<std::string>();
+        EXPECT_EQ(Json::parse(std::ifstream(report_path)).at("pages").at(0).at("textMode"),
+                  native ? "native" : "automatic");
+
         for (bool with_workers : {false, true}) {
             auto req = request(input);
             req["options"]["textMode"] = option;
@@ -245,7 +260,7 @@ TEST_F(CliProtocol, TextModesMatchCoreFastTraceAndProtocol) {
     }
 }
 
-TEST_F(CliProtocol, TextModeRejectsMalformedArgumentsAndLegacy) {
+TEST_F(CliProtocol, TextModeRejectsMalformedArguments) {
     const auto input = pdf.filename().string();
     for (const auto* op : {"pdf_extract_tables", "pdf_extract_tables_debug"}) {
         SCOPED_TRACE(op);
@@ -267,8 +282,7 @@ TEST_F(CliProtocol, TextModeRejectsMalformedArgumentsAndLegacy) {
             EXPECT_FALSE(stderr_text.empty());
         }
     }
-    ASSERT_NO_FATAL_FAILURE(
-        run_cli("pdf_extract_tables_debug", {"--legacy", input, "--text-mode", "native"}));
+    ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables_debug", {"--legacy", input}));
     EXPECT_EQ(exit_code, 2);
     ASSERT_NO_FATAL_FAILURE(
         run_cli("pdf_extract_tables_debug", {pdf.string(), "--text-mode", "auto"}));
@@ -385,7 +399,7 @@ TEST_F(CliProtocol, RejectsInvalidWorkers) {
     }
 }
 
-TEST_F(CliProtocol, DebugPositionalModesKeepSeparateOutputsEvenWithoutTables) {
+TEST_F(CliProtocol, DebugWritesTraceEvenWithoutTables) {
     const auto name = pdf.filename();
     const auto run = fs::path("output/debug") / name.stem();
     ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables_debug", {name.string()}));
@@ -431,20 +445,9 @@ TEST_F(CliProtocol, DebugPositionalModesKeepSeparateOutputsEvenWithoutTables) {
     EXPECT_FALSE(fs::exists("output/contrast_docs"));
     ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables_debug", {name.string()}));
     EXPECT_EQ(exit_code, 1);
-    ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables_debug", {"--legacy", name.string()}));
-    ASSERT_EQ(exit_code, 0) << stderr_text;
-    EXPECT_TRUE(fs::is_regular_file(fs::path("output/rotated_docs") / name));
-    EXPECT_FALSE(fs::exists("output/json_docs"));
-    ASSERT_NO_FATAL_FAILURE(run_cli("pdf_extract_tables_debug", {"--legacy"}));
-    EXPECT_EQ(exit_code, 2);
 }
 
-TEST_F(CliProtocol, DetailedDebugMapsPhysicalCellsToFastOutputAndRecordsRetries) {
-    using namespace parsing::pdf;
-    Surface surface(cairo_pdf_surface_create("demo.pdf", 360, 240), cairo_surface_destroy);
-    Context context(cairo_create(surface.get()), cairo_destroy);
-    auto* cr = context.get();
-    cairo_show_page(cr); // Blank, not retained.
+void draw_sheared_frame(cairo_t* cr) {
     cairo_set_line_width(cr, 1);
     cairo_save(cr);
     const cairo_matrix_t shear{1, 0, 0.1, 1, 0, 0};
@@ -453,6 +456,28 @@ TEST_F(CliProtocol, DetailedDebugMapsPhysicalCellsToFastOutputAndRecordsRetries)
     cairo_stroke(cr);
     cairo_restore(cr);
     cairo_show_page(cr); // Retained, no rectangular cells.
+}
+
+TEST_F(CliProtocol, DebugReportsRetainedPageEvenWithoutExportedCells) {
+    using namespace parsing::pdf;
+    Surface surface(cairo_pdf_surface_create("frame.pdf", 360, 240), cairo_surface_destroy);
+    Context context(cairo_create(surface.get()), cairo_destroy);
+    draw_sheared_frame(context.get());
+    cairo_surface_finish(surface.get());
+    Json debug;
+    ASSERT_NO_FATAL_FAILURE(
+        invoke("pdf_extract_tables_debug", request(root / "frame.pdf"), "", debug));
+    EXPECT_EQ(debug.at("hasTables"), true);
+    EXPECT_EQ(debug.at("data"), Json::array());
+}
+
+TEST_F(CliProtocol, DetailedDebugMapsPhysicalCellsToFastOutputAndRecordsRetries) {
+    using namespace parsing::pdf;
+    Surface surface(cairo_pdf_surface_create("demo.pdf", 360, 240), cairo_surface_destroy);
+    Context context(cairo_create(surface.get()), cairo_destroy);
+    auto* cr = context.get();
+    cairo_show_page(cr); // Blank, not retained.
+    draw_sheared_frame(cr);
     cairo_rectangle(cr, 15, 15, 330, 210);
     for (int y : {85, 155}) {
         cairo_move_to(cr, y == 85 ? 15 : 125, y);
@@ -764,12 +789,13 @@ TEST_F(CliProtocol, FastAndDebugPreserveTableData) {
     const auto req = request(table_pdf);
     ASSERT_NO_FATAL_FAILURE(invoke("pdf_extract_tables_debug", req, "", debug));
     const fs::path workspace = req.at("workspace").get<std::string>();
-    EXPECT_FALSE(fs::exists(workspace / "output/debug"));
-    EXPECT_EQ(debug["artifacts"]["contrast"],
-              (workspace / "output/contrast_docs/document.pdf").string());
-    EXPECT_EQ(debug["artifacts"]["json"], (workspace / "output/json_docs/document.json").string());
+    const auto run = workspace / "output/debug/document";
+    EXPECT_FALSE(fs::exists(workspace / "output/contrast_docs"));
+    EXPECT_EQ(debug["artifacts"]["report"], (run / "report.json").string());
+    EXPECT_EQ(debug["artifacts"]["pdf"], (run / "19_final_result.pdf").string());
+    EXPECT_EQ(debug["artifacts"]["json"], (run / "20_result.json").string());
     EXPECT_EQ(debug["hasTables"], true);
-    EXPECT_EQ(debug["artifacts"].size(), 6U);
+    EXPECT_EQ(debug["artifacts"].size(), 3U);
     EXPECT_EQ(debug["data"], expected);
 }
 

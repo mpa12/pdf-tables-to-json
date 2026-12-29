@@ -23,7 +23,7 @@ Compose mounts this checkout at `/project`; binaries are baked into the image, s
 
 ### Test conventions
 
-See `docs/10_contributing.md` for Docker commands to run individual cases and `tests/README.md` for labels. Tests use GoogleTest and GoogleMock, linked only when `BUILD_TESTING` is enabled. `tests/CMakeLists.txt` registers individual cases through `gtest_discover_tests`; CTest names have the form `<test_name>.<suite>.<case>`. Use GoogleTest assertions and GoogleMock matchers rather than custom assertion helpers; production dependencies need not be mocked. Unit tests exercise in-memory algorithms; integration tests cover PDF/IO/OCR; e2e tests cover pipelines and the JSON protocol. Tests link core libraries rather than including implementation `.cpp` files. Synthetic fixtures need no files from `documents/`. Debug/protocol tests depend on adjacent built CLI binaries.
+See `docs/development/contributing.md` for Docker commands to run individual cases and `tests/README.md` for labels. Tests use GoogleTest and GoogleMock, linked only when `BUILD_TESTING` is enabled. `tests/CMakeLists.txt` registers individual cases through `gtest_discover_tests`; CTest names have the form `<test_name>.<suite>.<case>`. Use GoogleTest assertions and GoogleMock matchers rather than custom assertion helpers; production dependencies need not be mocked. Unit tests exercise in-memory algorithms; integration tests cover PDF/IO/OCR; e2e tests cover pipelines and the JSON protocol. Tests link core libraries rather than including implementation `.cpp` files. Synthetic fixtures need no files from `documents/`. Protocol tests depend on the built CLI binaries.
 
 `documents/` and `output/` are ignored local data.
 
@@ -36,19 +36,18 @@ docker build --target analysis --progress plain -t pdf-tools:analysis .
 docker run --rm --network none -v "$PWD:/src:ro" pdf-tools:analysis cmake -P cmake/Format.cmake
 ```
 
-See `docs/10_contributing.md#formatting` for fixing individual files. Avoid reformatting unrelated changes.
+See `docs/development/contributing.md#formatting` for fixing individual files. Avoid reformatting unrelated changes.
 
 ### CI and packaging
 
-CI uses the Docker build stage for native tests and separately checks C++ formatting. Debian packaging uses `(cd build && cpack -G DEB)` after a native build, requires `dpkg-dev`, and writes to `build/packages/`; see `docs/11_packaging.md` for the Debian 12 and Ubuntu 24.04 amd64 targets.
+CI uses the Docker build stage for native tests and separately checks C++ formatting. Debian packaging uses `(cd build && cpack -G DEB)` after a native build, requires `dpkg-dev`, and writes to `build/packages/`; see `docs/development/packaging.md` for the Debian 12 and Ubuntu 24.04 amd64 targets.
 
 ## Architecture
 
 The library extracts tables from PDFs. Nine CLI tools call the library. The PHP client is maintained in a [separate repository](https://github.com/mpa12/pdf-tables-to-json-php). `CMakeLists.txt` maps each CLI command to a separate module name (for example, `pdf_extract_tables` links `process_pdf_core`); shared libraries provide line detection, raster writing, IO, and the CLI protocol. Keep algorithms in `src/`, not `apps/`, which handles arguments, protocol dispatch, and exit/error behavior.
 
 - **Fast path — `src/pipeline/pdf_extract_tables.cpp`:** render once, select the ruled grid, then map PDF words. In `auto`, check orientation per table and reuse words supported by ink. Column profiles can trigger OCR retries, not substitutions. `native` skips orientation probes, ink checks and OCR. Borderless detection is a C++ opt-in only, disabled in all installed tools. It calls core functions directly, keeps intermediate images in memory, and does not create a searchable PDF or launch stage executables.
-- **Detailed debug — `src/debug/trace_pdf.cpp`:** the default positional debug command observes the fast pipeline with one worker. It writes the PDF views listed in `docs/debugging.md` and streams `report.json` by source page in `output/debug/<stem>/`. Capture physical cell identities during export, not from positions in ragged rows. Publish `20_result.json` last with the fast `write_result` serializer. Keep these diagnostics private.
-- **Legacy debug — `src/pipeline/pdf_extract_tables_debug.cpp`:** `--legacy` invokes six sibling executables for contrast, denoise, rotation, table detection, text layering, and export. It preserves intermediate PDFs, preflights output conflicts, and stops before OCR/export when no pages are selected. Re-rendering and PDF text-layer extraction mean its results need not exactly match the fast path. Previously published stages remain after later failures.
+- **Detailed debug — `src/debug/trace_pdf.cpp`:** both positional and protocol debug runs observe the fast pipeline with one worker. It writes the PDF views listed in `docs/reference/debug-report.md` and streams `report.json` by source page in `output/debug/<stem>/`. Capture physical cell identities during export, not from positions in ragged rows. Publish `20_result.json` last with the fast `write_result` serializer. Keep these diagnostics private.
 - **Processing layers:** `src/image/` owns pixel transforms and shared line geometry; `src/pdf/` handles PDF wrappers and Cairo raster output; `src/ocr/` recognizes text and builds text layers; `src/tables/` selects pages and reconstructs ruled cells; `src/io/` owns publication, shell-free subprocesses, and the machine protocol.
 
 ### Contracts to preserve
@@ -58,13 +57,13 @@ The library extracts tables from PDFs. Nine CLI tools call the library. The PHP 
 - Standalone transforms normally use `CV_8UC3` BGR. Contrast returns grayscale. Fast processing uses `CV_8UC1` after rendering. Geometry masks use top-left pixel coordinates; OCR/export word boxes use top-left PDF points (`pixels * 72 / dpi`). Words and images must refer to the same transformed frame and DPI. Tesseract bounding boxes already include the recognition rectangle offset.
 - Shared `line_detection::detect/rasterize` exposes centerlines and stroke thickness; rasterization is geometry-only, not ink recovery. Consumer-specific line erasure/repair belongs outside this shared contract.
 - Export reconstructs enclosed rectangular ruled cells, assigns each word to its greatest-overlap cell, and omits outside text. Tables may be ragged: there is no rectangular padding or rowspan/colspan metadata. Standalone `pdf_extract_tables_from_text_layer` reads existing PDF text; it does not perform OCR.
-- The fast CLI accepts absolute or relative input paths. Other positional CLIs require relative input paths; outputs are relative to the process working directory. File publication is no-overwrite, using hard links, including protection against existing symlink entries. Debug helpers are resolved beside the executable, not through PATH. The fast path does not use or check `output/`.
+- The fast CLI accepts absolute or relative input paths. Other positional CLIs require relative input paths; outputs are relative to the process working directory. File publication is no-overwrite, using hard links, including protection against existing symlink entries. The fast path does not use or check `output/`.
 
 ## JSON protocol
 
-Every executable supports the version-1 JSON adapter in `src/io/cli_protocol.cpp`. It validates operation-specific options, claims a single-use workspace with `.cli-protocol`, stages the absolute input as `input/document.pdf`, and runs the same executable in positional mode with that workspace as cwd. For debug, version 1 explicitly selects `--legacy`, never the detailed trace. stdout must remain a single response envelope: legacy chatter goes to stderr and fast JSON is captured as `result.json`.
+Every executable supports the version-1 JSON adapter in `src/io/cli_protocol.cpp`. It validates operation-specific options, claims a single-use workspace with `.cli-protocol`, stages the absolute input as `input/document.pdf`, and runs the same executable in positional mode with that workspace as cwd. Debug returns the trace report, final PDF and table array as `artifacts.report`, `artifacts.pdf` and `artifacts.json`. Keep stdout to one response envelope: worker diagnostics go to stderr and fast JSON is captured as `result.json`.
 
-`hasTables` is operation-dependent: detector/debug use retained-page artifact existence, whereas fast/export use nonempty exported data. No-table detection can succeed without an output artifact.
+`hasTables` is operation-dependent: the detector checks for a filtered PDF, debug checks `retainedPages` in the report, and fast/export check for nonempty exported data. No-table detection can succeed without an output artifact.
 
 When adding options or operations, update more than the CLI adapter. Update positional parsing, core validation, allowed protocol options, argument mapping, output files and response fields together. Update affected clients in their own repositories.
 
@@ -72,6 +71,6 @@ When adding options or operations, update more than the CLI adapter. Update posi
 
 Read only the material relevant to the change. Use the source for implementation details and the tests for expected behavior.
 
-- User workflows: `docs/0_start_here.md`. Architecture and trade-offs: `docs/2_architecture.md` and `docs/decisions/README.md`.
-- CLI protocol: `docs/3_cli_json_protocol.md`. OCR and JSON: `docs/8_pdf_add_text_layer.md` and `docs/9_pdf_extract_tables_from_text_layer.md`.
-- Diagnostics: `docs/debugging.md` and `docs/measurement.md`. Quality and performance procedures: `docs/12_quality.md` and `docs/13_performance.md`. Use `docs/experiments/` for past results, not current guarantees.
+- User workflows: `docs/README.md` and `docs/getting-started/quickstart.md`. Keep user guides task-focused and write Markdown in plain English. Architecture and trade-offs: `docs/development/architecture.md` and `docs/development/decisions/README.md`.
+- CLI protocol: `docs/reference/json-protocol.md`. OCR and JSON: `docs/development/algorithms.md` and `docs/reference/json-output.md`.
+- Diagnostics: `docs/reference/debug-report.md` and `docs/development/measurement.md`. Quality and performance procedures: `docs/development/quality.md` and `docs/development/performance.md`. Use `docs/development/experiments/` for past results, not current guarantees.
