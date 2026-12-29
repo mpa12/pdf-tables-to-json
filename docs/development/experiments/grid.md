@@ -1,5 +1,7 @@
 # Finding grids on scans and digital pages
 
+**English** · [Русский](../../ru/development/experiments/grid.md)
+
 [Quality guide](../quality.md) · [How selection works](../../guides/filter-pages.md)
 
 ## Binarization checks

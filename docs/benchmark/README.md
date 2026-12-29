@@ -1,6 +1,10 @@
 # PDF table extraction benchmark
 
-5 default CPU workflows · 35 synthetic PDFs · 33 tables · 405 reference cells · 2026-12-29
+**English** · [Русский](../ru/benchmark/README.md)
+
+5 benchmark CPU workflows · 35 synthetic PDFs · 33 tables · 405 reference cells · 2026-12-29
+
+Local pre-release: pdf-tables-to-json 0.7.0 · commit `c6a1d7bf2098` (modified build inputs) · source SHA-256 `71d926debf46`. Other libraries: stable PyPI releases resolved before this run.
 
 Quality: 37 dev pages. Timing: 10 of those pages (5 repetitions). Host exclusivity was not verified. OCR support varies by workflow.
 
@@ -8,20 +12,20 @@ Quality: 37 dev pages. Timing: 10 of those pages (5 repetitions). Host exclusivi
 
 - **All cells:** pdf-tables-to-json — 322/405 exact matches (79.5%, highest observed).
 - **Numeric cells:** pdf-tables-to-json — 90/113 exact matches (79.6%, highest observed).
-- **Clean → degraded scans:** pdf-tables-to-json 94.8% → 52.6%; PaddleOCR 73.2% → 24.7%.
-- **Native:** PyMuPDF, pdfplumber, Camelot matched every reference cell.
+- **Clean → degraded scans:** pdf-tables-to-json 94.8% → 52.6%; PaddleOCR 12.4% → 8.2%.
+- **Native:** pdfplumber, Camelot matched every reference cell.
 - **Mixed:** pdf-tables-to-json matched every reference cell.
 - **Rotated:** pdf-tables-to-json matched every reference cell.
-- **Borderless:** no default workflow returned an exact cell match.
-- **Cold start:** PyMuPDF recorded the shortest median (320 ms) on the CI subset.
+- **Borderless:** PyMuPDF matched every reference cell.
+- **Cold start:** pdfplumber recorded the shortest median (176 ms) on the CI subset.
 
 | Library | Exact cells ↑ | Exact numbers ↑ | Cold median ↓ | Cold peak ↓ |
 | --- | --- | --- | --- | --- |
-| pdf-tables-to-json | 79.5% | 79.6% | 525 ms | 179.8 MiB |
-| PyMuPDF | 32.6% | 28.3% | 320 ms | 43.7 MiB |
-| pdfplumber | 32.3% | 28.3% | 373 ms | 32.9 MiB |
-| Camelot | 39.8% | 38.1% | 983 ms | 129.3 MiB |
-| PaddleOCR | 43.7% | 61.1% | 5.43 s | 846.9 MiB |
+| pdf-tables-to-json | 79.5% | 79.6% | 547 ms | 181.5 MiB |
+| PyMuPDF | 37.5% | 35.4% | 2.78 s | 256.9 MiB |
+| pdfplumber | 32.3% | 28.3% | 176 ms | 34.8 MiB |
+| Camelot | 39.8% | 38.1% | 682 ms | 138.3 MiB |
+| PaddleOCR | 14.8% | 7.1% | 8.22 s | 925.0 MiB |
 
 [Accuracy](#accuracy) · [Document types](#document-types) · [Performance](#performance) · [Errors](#errors) · [Metrics](#how-to-read-the-metrics) · [Details](#detailed-results) · [Data](#data)
 
@@ -36,10 +40,10 @@ An exact match requires the original text at the original position. A missing ce
 | Library | Exact cells | Exact numbers | Row shape | Count F1 | Completion |
 | --- | --- | --- | --- | --- | --- |
 | pdf-tables-to-json | 322/405 | 90/113 | 72.7% | 90.9% | 100.0% |
-| PyMuPDF | 132/405 | 32/113 | 36.4% | 65.3% | 100.0% |
+| PyMuPDF | 152/405 | 40/113 | 36.4% | 68.0% | 100.0% |
 | pdfplumber | 131/405 | 32/113 | 36.4% | 65.3% | 100.0% |
 | Camelot | 161/405 | 43/113 | 33.3% | 65.3% | 100.0% |
-| PaddleOCR | 177/405 | 69/113 | 45.5% | 77.8% | 100.0% |
+| PaddleOCR | 60/405 | 8/113 | 24.2% | 56.5% | 100.0% |
 
 ## Document types
 
@@ -49,12 +53,12 @@ Integrated OCR: **pdf-tables-to-json, PaddleOCR**. Other workflows receive no ex
 
 | Category | Cells | pdf-tables-to-json | PyMuPDF | pdfplumber | Camelot | PaddleOCR |
 | --- | --- | --- | --- | --- | --- | --- |
-| Native | 103 | 99.0% | 100.0% | 100.0% | 100.0% | 54.4% |
-| Scanned | 97 | 94.8% | 0.0% | 0.0% | 0.0% | 73.2% |
-| Degraded | 97 | 52.6% | 0.0% | 0.0% | 0.0% | 24.7% |
-| Mixed | 35 | 100.0% | 77.1% | 77.1% | 77.1% | 74.3% |
+| Native | 103 | 99.0% | 93.2% | 100.0% | 100.0% | 26.2% |
+| Scanned | 97 | 94.8% | 0.0% | 0.0% | 0.0% | 12.4% |
+| Degraded | 97 | 52.6% | 0.0% | 0.0% | 0.0% | 8.2% |
+| Mixed | 35 | 100.0% | 65.7% | 77.1% | 77.1% | 37.1% |
 | Rotated | 42 | 100.0% | 4.8% | 2.4% | 73.8% | 0.0% |
-| Borderless | 31 | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% |
+| Borderless | 31 | 0.0% | 100.0% | 0.0% | 0.0% | 0.0% |
 
 Pages without tables have no reference cells. See false alarms under [Errors](#errors).
 
@@ -70,11 +74,11 @@ Each request starts a process and loads the library and models. Container startu
 
 | Library | Pages | Samples | Median | p95 | CPU median | Peak | Failures |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| pdf-tables-to-json | 10/10 | 50 | 525 ms | 2.29 s | 524 ms | 179.8 MiB | 0 |
-| PyMuPDF | 10/10 | 50 | 320 ms | 441 ms | 319 ms | 43.7 MiB | 0 |
-| pdfplumber | 10/10 | 50 | 373 ms | 631 ms | 372 ms | 32.9 MiB | 0 |
-| Camelot | 10/10 | 50 | 983 ms | 1.56 s | 982 ms | 129.3 MiB | 0 |
-| PaddleOCR | 10/10 | 50 | 5.43 s | 6.75 s | 5.43 s | 846.9 MiB | 0 |
+| pdf-tables-to-json | 10/10 | 50 | 547 ms | 2.36 s | 545 ms | 181.5 MiB | 0 |
+| PyMuPDF | 10/10 | 50 | 2.78 s | 4.16 s | 2.77 s | 256.9 MiB | 0 |
+| pdfplumber | 10/10 | 50 | 176 ms | 228 ms | 176 ms | 34.8 MiB | 0 |
+| Camelot | 10/10 | 50 | 682 ms | 889 ms | 670 ms | 138.3 MiB | 0 |
+| PaddleOCR | 10/10 | 50 | 8.22 s | 10.87 s | 8.21 s | 925.0 MiB | 0 |
 
 ### Warm processing
 
@@ -84,10 +88,10 @@ The second request reopens a PDF in an initialized worker. Warm-ups are excluded
 
 | Library | Pages | Samples | Median | p95 | CPU median | Peak | Failures |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| PyMuPDF | 10/10 | 50 | 3.78 ms | 16 ms | 3.02 ms | 46.2 MiB | 0 |
-| pdfplumber | 10/10 | 50 | 6.61 ms | 17.3 ms | 5.87 ms | 34.3 MiB | 0 |
-| Camelot | 10/10 | 50 | 158 ms | 192 ms | 157 ms | 121.3 MiB | 0 |
-| PaddleOCR | 10/10 | 50 | 1.29 s | 2.68 s | 1.29 s | 873.4 MiB | 0 |
+| PyMuPDF | 10/10 | 50 | 1.05 s | 2.19 s | 1.04 s | 336.2 MiB | 0 |
+| pdfplumber | 10/10 | 50 | 7.03 ms | 16.4 ms | 6.33 ms | 34.8 MiB | 0 |
+| Camelot | 10/10 | 50 | 97.9 ms | 131 ms | 97.1 ms | 141.3 MiB | 0 |
+| PaddleOCR | 10/10 | 50 | 2.91 s | 6.18 s | 2.91 s | 954.5 MiB | 0 |
 
 pdf-tables-to-json: N/A — no persistent public worker.
 
@@ -110,10 +114,10 @@ Wrong means a paired position with different text. Missing cells do not contribu
 | Library | Wrong | Missing | Extra | CER ↓ | Coverage ↑ | Alarms ↓ |
 | --- | --- | --- | --- | --- | --- | --- |
 | pdf-tables-to-json | 33 | 50 | 41 | 10.3% | 87.7% | 2/6 |
-| PyMuPDF | 35 | 238 | 13 | 17.3% | 41.2% | 0/6 |
+| PyMuPDF | 38 | 215 | 16 | 14.5% | 46.9% | 0/6 |
 | pdfplumber | 36 | 238 | 13 | 19.1% | 41.2% | 0/6 |
 | Camelot | 16 | 228 | 12 | 6.5% | 43.7% | 0/6 |
-| PaddleOCR | 93 | 135 | 13 | 33.7% | 66.7% | 0/6 |
+| PaddleOCR | 60 | 285 | 14 | 48.5% | 29.6% | 0/6 |
 
 ## Dataset and methodology
 
@@ -121,11 +125,11 @@ synthetic-v1 uses labels created before PDF rendering. No real documents or held
 
 | Library | Version | Integrated OCR |
 | --- | --- | --- |
-| pdf-tables-to-json | 0.6.0 | Tesseract 5.3.0 rus+eng |
-| PyMuPDF | 1.26.7 | No |
+| pdf-tables-to-json | 0.7.0 | Tesseract 5.3.0 rus+eng |
+| PyMuPDF | 2.3 | No |
 | pdfplumber | 0.11.11 | No |
-| Camelot | 1.0.9 | No |
-| PaddleOCR | 2.8.1 | PP-OCRv4 en |
+| Camelot | 2.3.0 | No |
+| PaddleOCR | 3.8.0 | PP-OCRv5 en |
 
 ## How to read the metrics
 
@@ -194,7 +198,7 @@ Summary times are milliseconds and memory is MiB. Detailed wallNs and cpuNs are 
 All is the subtotal. Geometry is descriptive: compare only identical eligible page sets.
 
 <details>
-<summary>pdf-tables-to-json 0.6.0 — counts, content, failures and geometry</summary>
+<summary>pdf-tables-to-json 0.7.0 — counts, content, failures and geometry</summary>
 
 ### Count proxy and recovery
 
@@ -266,41 +270,41 @@ All is the subtotal. Geometry is descriptive: compare only identical eligible pa
 </details>
 
 <details>
-<summary>PyMuPDF 1.26.7 — counts, content, failures and geometry</summary>
+<summary>PyMuPDF 2.3 — counts, content, failures and geometry</summary>
 
 ### Count proxy and recovery
 
 | Category | TP | FP (extra) | FN (missing) | Precision | Recall | F1 |
 | --- | --- | --- | --- | --- | --- | --- |
-| all | 16 | 0 | 17 | 16/16 (100.00%) | 16/33 (48.48%) | 32/49 (65.31%) |
-| borderless | 0 | 0 | 3 | 0/0 (N/A) | 0/3 (0.00%) | 0/3 (0.00%) |
+| all | 17 | 0 | 16 | 17/17 (100.00%) | 17/33 (51.52%) | 34/50 (68.00%) |
+| borderless | 3 | 0 | 0 | 3/3 (100.00%) | 3/3 (100.00%) | 6/6 (100.00%) |
 | degraded | 0 | 0 | 7 | 0/0 (N/A) | 0/7 (0.00%) | 0/7 (0.00%) |
 | mixed | 3 | 0 | 0 | 3/3 (100.00%) | 3/3 (100.00%) | 6/6 (100.00%) |
-| native | 9 | 0 | 0 | 9/9 (100.00%) | 9/9 (100.00%) | 18/18 (100.00%) |
+| native | 8 | 0 | 1 | 8/8 (100.00%) | 8/9 (88.89%) | 16/17 (94.12%) |
 | negative | 0 | 0 | 0 | 0/0 (N/A) | 0/0 (N/A) | 0/0 (N/A) |
-| rotated | 4 | 0 | 0 | 4/4 (100.00%) | 4/4 (100.00%) | 8/8 (100.00%) |
+| rotated | 3 | 0 | 1 | 3/3 (100.00%) | 3/4 (75.00%) | 6/7 (85.71%) |
 | scanned | 0 | 0 | 7 | 0/0 (N/A) | 0/7 (0.00%) | 0/7 (0.00%) |
 
 | Category | Row shape | Cell exact | Numeric exact | CER | Paired coverage | Completion |
 | --- | --- | --- | --- | --- | --- | --- |
-| all | 12/33 (36.36%) | 132/405 (32.59%) | 32/113 (28.32%) | 131/758 (17.28%) | 167/405 (41.23%) | 37/37 (100.00%) |
-| borderless | 0/3 (0.00%) | 0/31 (0.00%) | 0/11 (0.00%) | 0/0 (N/A) | 0/31 (0.00%) | 3/3 (100.00%) |
+| all | 12/33 (36.36%) | 152/405 (37.53%) | 40/113 (35.40%) | 126/868 (14.52%) | 190/405 (46.91%) | 37/37 (100.00%) |
+| borderless | 3/3 (100.00%) | 31/31 (100.00%) | 11/11 (100.00%) | 0/156 (0.00%) | 31/31 (100.00%) | 3/3 (100.00%) |
 | degraded | 0/7 (0.00%) | 0/97 (0.00%) | 0/27 (0.00%) | 0/0 (N/A) | 0/97 (0.00%) | 7/7 (100.00%) |
-| mixed | 3/3 (100.00%) | 27/35 (77.14%) | 8/13 (61.54%) | 25/135 (18.52%) | 35/35 (100.00%) | 3/3 (100.00%) |
-| native | 9/9 (100.00%) | 103/103 (100.00%) | 24/24 (100.00%) | 0/518 (0.00%) | 103/103 (100.00%) | 9/9 (100.00%) |
+| mixed | 2/3 (66.67%) | 23/35 (65.71%) | 6/13 (46.15%) | 42/135 (31.11%) | 35/35 (100.00%) | 3/3 (100.00%) |
+| native | 7/9 (77.78%) | 96/103 (93.20%) | 23/24 (95.83%) | 8/496 (1.61%) | 99/103 (96.12%) | 9/9 (100.00%) |
 | negative | 0/0 (N/A) | 0/0 (N/A) | 0/0 (N/A) | 0/0 (N/A) | 0/0 (N/A) | 4/4 (100.00%) |
-| rotated | 0/4 (0.00%) | 2/42 (4.76%) | 0/11 (0.00%) | 106/105 (100.95%) | 29/42 (69.05%) | 4/4 (100.00%) |
+| rotated | 0/4 (0.00%) | 2/42 (4.76%) | 0/11 (0.00%) | 76/81 (93.83%) | 25/42 (59.52%) | 4/4 (100.00%) |
 | scanned | 0/7 (0.00%) | 0/97 (0.00%) | 0/27 (0.00%) | 0/0 (N/A) | 0/97 (0.00%) | 7/7 (100.00%) |
 
 | Category | Missing rows | Extra rows | Missing cells | Extra cells | Lost values | Filled blanks |
 | --- | --- | --- | --- | --- | --- | --- |
-| all | 77 | 2 | 238 | 13 | 241 | 0 |
-| borderless | 12 | 0 | 31 | 0 | 30 | 0 |
+| all | 69 | 2 | 215 | 16 | 226 | 0 |
+| borderless | 0 | 0 | 0 | 0 | 0 | 0 |
 | degraded | 31 | 0 | 97 | 0 | 95 | 0 |
-| mixed | 0 | 0 | 0 | 0 | 8 | 0 |
-| native | 0 | 0 | 0 | 0 | 0 | 0 |
+| mixed | 0 | 0 | 0 | 4 | 12 | 0 |
+| native | 2 | 0 | 4 | 3 | 7 | 0 |
 | negative | 0 | 0 | 0 | 0 | 0 | 0 |
-| rotated | 3 | 2 | 13 | 13 | 13 | 0 |
+| rotated | 5 | 2 | 17 | 9 | 17 | 0 |
 | scanned | 31 | 0 | 97 | 0 | 95 | 0 |
 
 | Category | Scheduled | ok | error | timeout | invalid\_output | unsupported | Negative pages | Alarm pages | Negative FP | Rejected | Failed negatives |
@@ -318,19 +322,19 @@ All is the subtotal. Geometry is descriptive: compare only identical eligible pa
 
 | Category | Level | Eligible pages | Conditioning tables | Precision | Recall | F1 |
 | --- | --- | --- | --- | --- | --- | --- |
-| all | table | 35/37 (94.59%) | N/A | 14/14 (100.00%) | 14/31 (45.16%) | 28/45 (62.22%) |
-| all | cell | 12/37 (32.43%) | 14 | 162/162 (100.00%) | 162/162 (100.00%) | 324/324 (100.00%) |
-| borderless | table | 3/3 (100.00%) | N/A | 0/0 (N/A) | 0/3 (0.00%) | 0/3 (0.00%) |
-| borderless | cell | 0/3 (0.00%) | 0 | 0/0 (N/A) | 0/0 (N/A) | 0/0 (N/A) |
+| all | table | 36/37 (97.30%) | N/A | 15/16 (93.75%) | 15/32 (46.88%) | 30/48 (62.50%) |
+| all | cell | 14/37 (37.84%) | 15 | 131/182 (71.98%) | 131/179 (73.18%) | 262/361 (72.58%) |
+| borderless | table | 3/3 (100.00%) | N/A | 3/3 (100.00%) | 3/3 (100.00%) | 6/6 (100.00%) |
+| borderless | cell | 3/3 (100.00%) | 3 | 1/31 (3.23%) | 1/31 (3.23%) | 2/62 (3.23%) |
 | degraded | table | 7/7 (100.00%) | N/A | 0/0 (N/A) | 0/7 (0.00%) | 0/7 (0.00%) |
 | degraded | cell | 0/7 (0.00%) | 0 | 0/0 (N/A) | 0/0 (N/A) | 0/0 (N/A) |
-| mixed | table | 3/3 (100.00%) | N/A | 3/3 (100.00%) | 3/3 (100.00%) | 6/6 (100.00%) |
-| mixed | cell | 3/3 (100.00%) | 3 | 35/35 (100.00%) | 35/35 (100.00%) | 70/70 (100.00%) |
-| native | table | 9/9 (100.00%) | N/A | 9/9 (100.00%) | 9/9 (100.00%) | 18/18 (100.00%) |
-| native | cell | 7/9 (77.78%) | 9 | 103/103 (100.00%) | 103/103 (100.00%) | 206/206 (100.00%) |
+| mixed | table | 3/3 (100.00%) | N/A | 2/3 (66.67%) | 2/3 (66.67%) | 4/6 (66.67%) |
+| mixed | cell | 2/3 (66.67%) | 2 | 18/25 (72.00%) | 18/25 (72.00%) | 36/50 (72.00%) |
+| native | table | 9/9 (100.00%) | N/A | 8/8 (100.00%) | 8/9 (88.89%) | 16/17 (94.12%) |
+| native | cell | 7/9 (77.78%) | 8 | 88/102 (86.27%) | 88/99 (88.89%) | 176/201 (87.56%) |
 | negative | table | 4/4 (100.00%) | N/A | 0/0 (N/A) | 0/0 (N/A) | 0/0 (N/A) |
 | negative | cell | 0/4 (0.00%) | 0 | 0/0 (N/A) | 0/0 (N/A) | 0/0 (N/A) |
-| rotated | table | 2/4 (50.00%) | N/A | 2/2 (100.00%) | 2/2 (100.00%) | 4/4 (100.00%) |
+| rotated | table | 3/4 (75.00%) | N/A | 2/2 (100.00%) | 2/3 (66.67%) | 4/5 (80.00%) |
 | rotated | cell | 2/4 (50.00%) | 2 | 24/24 (100.00%) | 24/24 (100.00%) | 48/48 (100.00%) |
 | scanned | table | 7/7 (100.00%) | N/A | 0/0 (N/A) | 0/7 (0.00%) | 0/7 (0.00%) |
 | scanned | cell | 0/7 (0.00%) | 0 | 0/0 (N/A) | 0/0 (N/A) | 0/0 (N/A) |
@@ -410,7 +414,7 @@ All is the subtotal. Geometry is descriptive: compare only identical eligible pa
 </details>
 
 <details>
-<summary>Camelot 1.0.9 — counts, content, failures and geometry</summary>
+<summary>Camelot 2.3.0 — counts, content, failures and geometry</summary>
 
 ### Count proxy and recovery
 
@@ -482,42 +486,42 @@ All is the subtotal. Geometry is descriptive: compare only identical eligible pa
 </details>
 
 <details>
-<summary>PaddleOCR 2.8.1 — counts, content, failures and geometry</summary>
+<summary>PaddleOCR 3.8.0 — counts, content, failures and geometry</summary>
 
 ### Count proxy and recovery
 
 | Category | TP | FP (extra) | FN (missing) | Precision | Recall | F1 |
 | --- | --- | --- | --- | --- | --- | --- |
-| all | 21 | 0 | 12 | 21/21 (100.00%) | 21/33 (63.64%) | 42/54 (77.78%) |
+| all | 13 | 0 | 20 | 13/13 (100.00%) | 13/33 (39.39%) | 26/46 (56.52%) |
 | borderless | 0 | 0 | 3 | 0/0 (N/A) | 0/3 (0.00%) | 0/3 (0.00%) |
 | degraded | 2 | 0 | 5 | 2/2 (100.00%) | 2/7 (28.57%) | 4/9 (44.44%) |
-| mixed | 3 | 0 | 0 | 3/3 (100.00%) | 3/3 (100.00%) | 6/6 (100.00%) |
-| native | 5 | 0 | 4 | 5/5 (100.00%) | 5/9 (55.56%) | 10/14 (71.43%) |
+| mixed | 2 | 0 | 1 | 2/2 (100.00%) | 2/3 (66.67%) | 4/5 (80.00%) |
+| native | 4 | 0 | 5 | 4/4 (100.00%) | 4/9 (44.44%) | 8/13 (61.54%) |
 | negative | 0 | 0 | 0 | 0/0 (N/A) | 0/0 (N/A) | 0/0 (N/A) |
-| rotated | 4 | 0 | 0 | 4/4 (100.00%) | 4/4 (100.00%) | 8/8 (100.00%) |
-| scanned | 7 | 0 | 0 | 7/7 (100.00%) | 7/7 (100.00%) | 14/14 (100.00%) |
+| rotated | 3 | 0 | 1 | 3/3 (100.00%) | 3/4 (75.00%) | 6/7 (85.71%) |
+| scanned | 2 | 0 | 5 | 2/2 (100.00%) | 2/7 (28.57%) | 4/9 (44.44%) |
 
 | Category | Row shape | Cell exact | Numeric exact | CER | Paired coverage | Completion |
 | --- | --- | --- | --- | --- | --- | --- |
-| all | 15/33 (45.45%) | 177/405 (43.70%) | 69/113 (61.06%) | 400/1186 (33.73%) | 270/405 (66.67%) | 37/37 (100.00%) |
+| all | 8/33 (24.24%) | 60/405 (14.81%) | 8/113 (7.08%) | 259/534 (48.50%) | 120/405 (29.63%) | 37/37 (100.00%) |
 | borderless | 0/3 (0.00%) | 0/31 (0.00%) | 0/11 (0.00%) | 0/0 (N/A) | 0/31 (0.00%) | 3/3 (100.00%) |
-| degraded | 2/7 (28.57%) | 24/97 (24.74%) | 10/27 (37.04%) | 43/133 (32.33%) | 35/97 (36.08%) | 7/7 (100.00%) |
-| mixed | 3/3 (100.00%) | 26/35 (74.29%) | 13/13 (100.00%) | 39/135 (28.89%) | 35/35 (100.00%) | 3/3 (100.00%) |
-| native | 4/9 (44.44%) | 56/103 (54.37%) | 19/24 (79.17%) | 111/358 (31.01%) | 75/103 (72.82%) | 9/9 (100.00%) |
+| degraded | 1/7 (14.29%) | 8/97 (8.25%) | 0/27 (0.00%) | 91/104 (87.50%) | 28/97 (28.87%) | 7/7 (100.00%) |
+| mixed | 2/3 (66.67%) | 13/35 (37.14%) | 4/13 (30.77%) | 36/92 (39.13%) | 19/35 (54.29%) | 3/3 (100.00%) |
+| native | 4/9 (44.44%) | 27/103 (26.21%) | 4/24 (16.67%) | 1/160 (0.62%) | 28/103 (27.18%) | 9/9 (100.00%) |
 | negative | 0/0 (N/A) | 0/0 (N/A) | 0/0 (N/A) | 0/0 (N/A) | 0/0 (N/A) | 4/4 (100.00%) |
-| rotated | 0/4 (0.00%) | 0/42 (0.00%) | 0/11 (0.00%) | 104/104 (100.00%) | 28/42 (66.67%) | 4/4 (100.00%) |
-| scanned | 6/7 (85.71%) | 71/97 (73.20%) | 27/27 (100.00%) | 103/456 (22.59%) | 97/97 (100.00%) | 7/7 (100.00%) |
+| rotated | 0/4 (0.00%) | 0/42 (0.00%) | 0/11 (0.00%) | 86/83 (103.61%) | 20/42 (47.62%) | 4/4 (100.00%) |
+| scanned | 1/7 (14.29%) | 12/97 (12.37%) | 0/27 (0.00%) | 45/95 (47.37%) | 25/97 (25.77%) | 7/7 (100.00%) |
 
 | Category | Missing rows | Extra rows | Missing cells | Extra cells | Lost values | Filled blanks |
 | --- | --- | --- | --- | --- | --- | --- |
-| all | 45 | 4 | 135 | 13 | 142 | 0 |
+| all | 92 | 1 | 285 | 14 | 279 | 1 |
 | borderless | 12 | 0 | 31 | 0 | 30 | 0 |
-| degraded | 20 | 0 | 62 | 0 | 61 | 0 |
-| mixed | 0 | 0 | 0 | 0 | 0 | 0 |
-| native | 11 | 0 | 28 | 1 | 28 | 0 |
+| degraded | 23 | 0 | 69 | 0 | 71 | 1 |
+| mixed | 4 | 0 | 16 | 0 | 17 | 0 |
+| native | 23 | 0 | 75 | 0 | 67 | 0 |
 | negative | 0 | 0 | 0 | 0 | 0 | 0 |
-| rotated | 2 | 4 | 14 | 11 | 23 | 0 |
-| scanned | 0 | 0 | 0 | 1 | 0 | 0 |
+| rotated | 6 | 1 | 22 | 11 | 22 | 0 |
+| scanned | 24 | 0 | 72 | 3 | 72 | 0 |
 
 | Category | Scheduled | ok | error | timeout | invalid\_output | unsupported | Negative pages | Alarm pages | Negative FP | Rejected | Failed negatives |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -534,21 +538,21 @@ All is the subtotal. Geometry is descriptive: compare only identical eligible pa
 
 | Category | Level | Eligible pages | Conditioning tables | Precision | Recall | F1 |
 | --- | --- | --- | --- | --- | --- | --- |
-| all | table | 37/37 (100.00%) | N/A | 21/21 (100.00%) | 21/33 (63.64%) | 42/54 (77.78%) |
+| all | table | 37/37 (100.00%) | N/A | 13/13 (100.00%) | 13/33 (39.39%) | 26/46 (56.52%) |
 | all | cell | 0/37 (0.00%) | 0 | 0/0 (N/A) | 0/0 (N/A) | 0/0 (N/A) |
 | borderless | table | 3/3 (100.00%) | N/A | 0/0 (N/A) | 0/3 (0.00%) | 0/3 (0.00%) |
 | borderless | cell | 0/3 (0.00%) | 0 | 0/0 (N/A) | 0/0 (N/A) | 0/0 (N/A) |
 | degraded | table | 7/7 (100.00%) | N/A | 2/2 (100.00%) | 2/7 (28.57%) | 4/9 (44.44%) |
 | degraded | cell | 0/7 (0.00%) | 0 | 0/0 (N/A) | 0/0 (N/A) | 0/0 (N/A) |
-| mixed | table | 3/3 (100.00%) | N/A | 3/3 (100.00%) | 3/3 (100.00%) | 6/6 (100.00%) |
+| mixed | table | 3/3 (100.00%) | N/A | 2/2 (100.00%) | 2/3 (66.67%) | 4/5 (80.00%) |
 | mixed | cell | 0/3 (0.00%) | 0 | 0/0 (N/A) | 0/0 (N/A) | 0/0 (N/A) |
-| native | table | 9/9 (100.00%) | N/A | 5/5 (100.00%) | 5/9 (55.56%) | 10/14 (71.43%) |
+| native | table | 9/9 (100.00%) | N/A | 4/4 (100.00%) | 4/9 (44.44%) | 8/13 (61.54%) |
 | native | cell | 0/9 (0.00%) | 0 | 0/0 (N/A) | 0/0 (N/A) | 0/0 (N/A) |
 | negative | table | 4/4 (100.00%) | N/A | 0/0 (N/A) | 0/0 (N/A) | 0/0 (N/A) |
 | negative | cell | 0/4 (0.00%) | 0 | 0/0 (N/A) | 0/0 (N/A) | 0/0 (N/A) |
-| rotated | table | 4/4 (100.00%) | N/A | 4/4 (100.00%) | 4/4 (100.00%) | 8/8 (100.00%) |
+| rotated | table | 4/4 (100.00%) | N/A | 3/3 (100.00%) | 3/4 (75.00%) | 6/7 (85.71%) |
 | rotated | cell | 0/4 (0.00%) | 0 | 0/0 (N/A) | 0/0 (N/A) | 0/0 (N/A) |
-| scanned | table | 7/7 (100.00%) | N/A | 7/7 (100.00%) | 7/7 (100.00%) | 14/14 (100.00%) |
+| scanned | table | 7/7 (100.00%) | N/A | 2/2 (100.00%) | 2/7 (28.57%) | 4/9 (44.44%) |
 | scanned | cell | 0/7 (0.00%) | 0 | 0/0 (N/A) | 0/0 (N/A) | 0/0 (N/A) |
 
 </details>
@@ -557,7 +561,7 @@ All is the subtotal. Geometry is descriptive: compare only identical eligible pa
 
 Timing date: 2026-12-29. CPU host: 8 logical processors. Protocol 0.6.0; evaluator 0.3.0. 450 measured attempts, 200 excluded warm-ups (200 successful). 0 jobs changed status or output across repetitions within a mode.
 
-In the benchmark checkout, prepare the matching dev and CI dataset locks and default Docker images. Run `make benchmark` on a provisioned CPU host. Compare versions, model hashes, limits and locks with the two manifests in the JSON file. Timing depends on hardware and concurrent activity.
+PaddleOCR uses PaddlePaddle 3.3.1 and explicit CPU models, not the upstream model defaults. For a new comparison, prepare the dev and CI dataset locks and the local library checkout. `make benchmark` builds the current working tree and resolves PyPI versions again. Compare versions, model hashes, limits and locks with the two manifests in the JSON file. Timing depends on hardware and concurrent activity.
 
 ## Data
 

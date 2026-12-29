@@ -1,5 +1,7 @@
 # Table rotation: fixtures and results
 
+**English** · [Русский](../../ru/development/experiments/orientation.md)
+
 [Quality guide](../quality.md) · [Automatic orientation results](#automatic-orientation-results) · [Reproduce the run](#reproduce-the-orientation-run) · [Report fields](../measurement.md#measuring-table-orientation)
 
 ## Table orientation baseline

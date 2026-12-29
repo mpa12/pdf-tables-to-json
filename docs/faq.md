@@ -1,5 +1,7 @@
 # Frequently asked questions
 
+**English** · [Русский](ru/faq.md)
+
 [Documentation](README.md) · [Examples](examples/README.md) · [Visual debugging](guides/visual-debugging.md)
 
 ## Why did I get `[]`?

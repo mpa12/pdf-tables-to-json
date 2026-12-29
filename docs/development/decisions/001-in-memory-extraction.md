@@ -1,5 +1,7 @@
 # 001. Keep extraction in memory
 
+**English** · [Русский](../../ru/development/decisions/001-in-memory-extraction.md)
+
 **Problem.** Running the standalone programs in sequence produces useful intermediate PDFs. But rasterizing a digital invoice discards its original text. Adding an OCR layer and reading it back introduces another opportunity for a digit or its position to change.
 
 **Decision.** Render each source page once and keep the selected grid, image and word boxes in the same frame. Read original words from the document, not a rewritten PDF. Use the same trace for positional and protocol debug runs.

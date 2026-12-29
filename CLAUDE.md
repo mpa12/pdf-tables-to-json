@@ -67,10 +67,16 @@ Every executable supports the version-1 JSON adapter in `src/io/cli_protocol.cpp
 
 When adding options or operations, update more than the CLI adapter. Update positional parsing, core validation, allowed protocol options, argument mapping, output files and response fields together. Update affected clients in their own repositories.
 
+## Documentation languages
+
+Use plain English as the primary language and natural, concise Russian for translations. Update both languages together. Pair `README.md` with `README.ru.md` at the root and in `tests/`. Mirror all English pages under `docs/` in `docs/ru/` with the same file names. Put a link to the matching page directly below each title. Link to other pages in the reader's language, including translated heading anchors.
+
+Keep commands, CLI flags, JSON keys and fenced examples identical. Share images, PDFs, JSON and benchmark data. Do not edit the generated benchmark reports or the `benchmark:start` / `benchmark:end` blocks by hand. Run `make -C ../benchmark sync` from the library checkout after verifying the export. Check the documentation with `docker run --rm --network none -v "$PWD:/project:ro" -w /project pdf-tools:dev-build python3 -I scripts/check-docs.py` using the test build image.
+
 ## Where to look
 
 Read only the material relevant to the change. Use the source for implementation details and the tests for expected behavior.
 
-- User workflows: `docs/README.md` and `docs/getting-started/quickstart.md`. Keep user guides task-focused and write Markdown in plain English. Architecture and trade-offs: `docs/development/architecture.md` and `docs/development/decisions/README.md`.
+- User workflows: `docs/README.md` and `docs/getting-started/quickstart.md`. Keep user guides task-focused in both languages. Architecture and trade-offs: `docs/development/architecture.md` and `docs/development/decisions/README.md`.
 - CLI protocol: `docs/reference/json-protocol.md`. OCR and JSON: `docs/development/algorithms.md` and `docs/reference/json-output.md`.
 - Diagnostics: `docs/reference/debug-report.md` and `docs/development/measurement.md`. Quality and performance procedures: `docs/development/quality.md` and `docs/development/performance.md`. Use `docs/development/experiments/` for past results, not current guarantees.

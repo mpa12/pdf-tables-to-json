@@ -1,5 +1,7 @@
 # Alternatives to raster grid detection
 
+**English** · [Русский](../../ru/development/experiments/alternatives.md)
+
 [Using the C++ fallback](../../integration/cpp.md#borderless-tables-c-opt-in) · [Quality guide](../quality.md)
 
 ## Vector rules (synthetic tests only)

@@ -1,5 +1,7 @@
 # Extract your first table
 
+**English** · [Русский](../ru/getting-started/quickstart.md)
+
 [Installation](installation.md) · [Sample PDFs](../examples/README.md) · [CLI reference](../reference/cli.md)
 
 ## Run the extractor

@@ -1,5 +1,7 @@
 # Keep pages that look like tables
 
+**English** · [Русский](../ru/guides/filter-pages.md)
+
 [Start here](../getting-started/quickstart.md) · [CLI reference](../reference/cli.md) · [Table export](../reference/json-output.md)
 
 Use this command if you need a shorter **PDF**, not a JSON array. For JSON, pass the original directly to `pdf_extract_tables`. The filter turns pages into images and discards selectable text.

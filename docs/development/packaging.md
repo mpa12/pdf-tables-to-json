@@ -1,5 +1,7 @@
 # Debian package
 
+**English** · [Русский](../ru/development/packaging.md)
+
 The `pdf-tables-to-json` package installs the CLI tools in `/usr/bin` and the README in `/usr/share/doc/pdf-tables-to-json`.
 It does not include the
 [PHP binding](https://github.com/mpa12/pdf-tables-to-json-php).

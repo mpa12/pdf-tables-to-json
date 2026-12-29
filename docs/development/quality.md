@@ -1,5 +1,7 @@
 # Measuring extraction quality
 
+**English** · [Русский](../ru/development/quality.md)
+
 [Start here](../getting-started/quickstart.md) · [Performance](performance.md)
 
 **Did the output change?** Compare the old and new JSON arrays with `baseline`. **Is the new output more accurate?** Compare both against a transcription you checked independently with `ground-truth`.

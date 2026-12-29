@@ -1,5 +1,7 @@
 # pdf-tables-to-json
 
+**English** · [Русский](README.ru.md)
+
 [![Line coverage](https://raw.githubusercontent.com/mpa12/pdf-tables-to-json/coverage-badge/coverage.svg)](docs/development/contributing.md#line-coverage)
 
 Extract tables with visible cell borders from digital and scanned PDFs as JSON. The tools run locally. They read selectable text and use Russian and English OCR when needed.
@@ -37,15 +39,17 @@ Each table has a `page` number and a `table` array of rows. Values are strings, 
 
 ## Benchmarks
 
-5 default CPU workflows · 35 synthetic PDFs · 33 tables · 405 reference cells · 2026-12-29
+5 benchmark CPU workflows · 35 synthetic PDFs · 33 tables · 405 reference cells · 2026-12-29
+
+Local pre-release: pdf-tables-to-json 0.7.0 · commit `c6a1d7bf2098` (modified build inputs) · source SHA-256 `71d926debf46`. Other libraries: stable PyPI releases resolved before this run.
 
 | Library | Exact cells ↑ | Exact numbers ↑ | Cold median ↓ | Cold peak ↓ |
 | --- | --- | --- | --- | --- |
-| pdf-tables-to-json | 79.5% | 79.6% | 525 ms | 179.8 MiB |
-| PyMuPDF | 32.6% | 28.3% | 320 ms | 43.7 MiB |
-| pdfplumber | 32.3% | 28.3% | 373 ms | 32.9 MiB |
-| Camelot | 39.8% | 38.1% | 983 ms | 129.3 MiB |
-| PaddleOCR | 43.7% | 61.1% | 5.43 s | 846.9 MiB |
+| pdf-tables-to-json | 79.5% | 79.6% | 547 ms | 181.5 MiB |
+| PyMuPDF | 37.5% | 35.4% | 2.78 s | 256.9 MiB |
+| pdfplumber | 32.3% | 28.3% | 176 ms | 34.8 MiB |
+| Camelot | 39.8% | 38.1% | 682 ms | 138.3 MiB |
+| PaddleOCR | 14.8% | 7.1% | 8.22 s | 925.0 MiB |
 
 Quality: 37 dev pages. Timing: 10 of those pages (5 repetitions). Host exclusivity was not verified. OCR support varies by workflow.
 

@@ -1,5 +1,7 @@
 # Installation
 
+**English** · [Русский](../ru/getting-started/installation.md)
+
 [Debian 12](#debian-12-amd64) · [Ubuntu 24.04](#ubuntu-2404-amd64) · [Docker](#docker) · [Build from source](#build-and-runtime-requirements)
 
 ## Install the CLI

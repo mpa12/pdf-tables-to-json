@@ -1,5 +1,7 @@
 # 003. Decide orientation per table
 
+**English** · [Русский](../../ru/development/decisions/003-table-orientation.md)
+
 **Problem.** Two tables on the same page can face different directions. A single rotated heading can also disagree with the rest of an upright table. Straightening a small page tilt does not solve either problem.
 
 **Decision.** In `auto`, look for agreement among cells in each physical table. Use reliable PDF word directions first. If that fails, compare rotated image samples. Do not mix the two vote counts. If the evidence is insufficient, leave the table in place and report an undetermined direction. A probe contributes a vote, never text for export.

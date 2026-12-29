@@ -1,5 +1,7 @@
 # Fast pipeline performance
 
+**English** · [Русский](../ru/development/performance.md)
+
 [Start here](../getting-started/quickstart.md) · [Quality and diagnostics](quality.md) · [Contributing](contributing.md)
 
 Start with two workers. For a single page, extra workers cannot help. For a long scan, they can reduce elapsed time but increase peak memory because each active worker holds page images and may need its own OCR engine.

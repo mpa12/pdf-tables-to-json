@@ -1,5 +1,7 @@
 # Grid selection and cell recognition
 
+**English** · [Русский](../ru/development/algorithms.md)
+
 [Architecture](architecture.md) · [Debug report](../reference/debug-report.md) · [Design decisions](decisions/README.md)
 
 ## Brightness thresholds

@@ -1,5 +1,7 @@
 # CLI protocol v1
 
+**English** · [Русский](../ru/reference/json-protocol.md)
+
 [Start here](../getting-started/quickstart.md) · [CLI reference](cli.md) · [PHP binding](https://github.com/mpa12/pdf-tables-to-json-php)
 
 If you only need a table array, use the [direct CLI](cli.md#call-from-another-program). Choose the protocol for structured errors, separate workspaces or a custom output path.

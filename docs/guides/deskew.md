@@ -1,5 +1,7 @@
 # Straighten a page or inspect its lines
 
+**English** · [Русский](../ru/guides/deskew.md)
+
 [Start here](../getting-started/quickstart.md) · [Architecture](../development/architecture.md) · [CLI reference](../reference/cli.md)
 
 A slightly tilted scan and a sideways table need different corrections. Use `pdf_deskew` for a tilted page. For a table turned by 90°, 180° or 270°, use `pdf_extract_tables` in the default `auto` mode. A single page can contain tables facing different directions.

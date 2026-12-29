@@ -1,5 +1,7 @@
 # Removing borders without erasing text
 
+**English** · [Русский](../../ru/development/experiments/borders.md)
+
 [OCR guide](../algorithms.md#border-profiles) · [Quality guide](../quality.md)
 
 This historical comparison is not a benchmark of the current build.

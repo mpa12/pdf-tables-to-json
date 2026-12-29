@@ -1,5 +1,7 @@
 # Read the JSON output
 
+**English** · [Русский](../ru/reference/json-output.md)
+
 [Start here](../getting-started/quickstart.md) · [OCR](../guides/text-layer.md) · [Architecture](../development/architecture.md)
 
 These rules apply to the array from `pdf_extract_tables`, the files written by `pdf_extract_tables_debug` and `pdf_extract_tables_from_text_layer`, and the `data` array returned for these operations by the [JSON protocol](json-protocol.md#response). See [two complete PDF and JSON pairs](../examples/README.md).

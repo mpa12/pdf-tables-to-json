@@ -1,5 +1,7 @@
 # Reading a measurement report
 
+**English** · [Русский](../ru/development/measurement.md)
+
 [Run a comparison](quality.md) · [Debug a single document](../guides/visual-debugging.md) · [Orientation labels](experiments/orientation.md#table-orientation-baseline)
 
 ## Measurement report

@@ -1,5 +1,7 @@
 # Office documents: labels and release checks
 
+**English** · [Русский](../../ru/development/experiments/office.md)
+
 [Quality guide](../quality.md) · [Repeat the run](#repeat-the-run)
 
 ## Office-style baseline

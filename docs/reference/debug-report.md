@@ -1,5 +1,7 @@
 # Debug files and report fields
 
+**English** · [Русский](../ru/reference/debug-report.md)
+
 [Visual walkthrough](../guides/visual-debugging.md) · [Trace files](#trace-files) · [Debug report](#debug-report)
 
 Keep this directory private. It contains original pages and discarded readings as well as the final output.

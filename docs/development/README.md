@@ -1,5 +1,7 @@
 # Developing pdf-tables-to-json
 
+**English** · [Русский](../ru/development/README.md)
+
 [User documentation](../README.md) · [Contributing](contributing.md) · [Test suite](../../tests/README.md)
 
 ## Before changing the extractor

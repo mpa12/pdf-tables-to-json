@@ -1,5 +1,7 @@
 # Contributing
 
+**English** · [Русский](../ru/development/contributing.md)
+
 [Development guide](README.md) · [Architecture](architecture.md) · [CLI reference](../reference/cli.md)
 
 ## Development environment
@@ -150,6 +152,18 @@ Before adding an operation or option, read the [architecture](architecture.md) a
 - Tests and documentation.
 
 Coordinate client changes with the separate [PHP binding repository](https://github.com/mpa12/pdf-tables-to-json-php).
+
+## Maintain both languages
+
+Update English and Russian pages together. For `docs/<path>.md`, edit `docs/ru/<path>.md` as well. At the repository root and in `tests/`, pair `README.md` with `README.ru.md`. Link to the corresponding translation below the title and use the reader’s language for the rest of the navigation. Translate heading fragments in links too. Keep code, CLI options and JSON examples identical. Share the original images, PDFs and data files.
+
+With the test build image available, check local links, page pairs, examples and benchmark checksums:
+
+```sh
+docker run --rm --network none -v "$PWD:/project:ro" -w /project pdf-tools:dev-build python3 -I scripts/check-docs.py
+```
+
+On pull requests, CI warns if only one language changed. For the [benchmark](../benchmark/README.md), review the export in the separate benchmark checkout and run `make -C ../benchmark sync` from the library root. This updates both reports and both README summaries. Do not edit the generated sections by hand.
 
 ## Check the documentation examples
 

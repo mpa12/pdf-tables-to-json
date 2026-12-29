@@ -1,5 +1,7 @@
 # How a PDF becomes a table
 
+**English** · [Русский](../ru/guides/how-it-works.md)
+
 [Try the sample PDFs](../examples/README.md) · [Inspect your own PDF](visual-debugging.md) · [JSON format](../reference/json-output.md)
 
 Follow the row with code `12150` on page 2 of the [scanned balance sheet](../examples/railways.pdf). The pictures below show the same area of the page, first in the original and then in the debug files. You only need `pdf_extract_tables` to get JSON.

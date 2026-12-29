@@ -1,5 +1,7 @@
 # Performance measurements
 
+**English** · [Русский](../../ru/development/experiments/performance.md)
+
 [Benchmark procedure](../performance.md) · [Quality checks](../quality.md)
 
 These runs describe the inputs and builds named in each section. They are not timing guarantees for the current release.

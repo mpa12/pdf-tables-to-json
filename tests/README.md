@@ -1,5 +1,7 @@
 # Tests
 
+**English** · [Русский](README.ru.md)
+
 - `unit/` tests algorithms on images, tables and JSON in memory. These tests don’t read files, run OCR or start other processes. They still link to PDF and OCR libraries through the core libraries.
 - `integration/` tests file operations, PDF conversion, text layer merging and OCR.
 - `e2e/` tests the full PDF-to-JSON pipeline and the CLI protocol.

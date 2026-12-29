@@ -1,5 +1,7 @@
 # Remove isolated specks
 
+**English** · [Русский](../ru/guides/denoise.md)
+
 [Start here](../getting-started/quickstart.md) · [CLI reference](../reference/cli.md)
 
 `pdf_denoise` removes small, isolated specks by painting them white. It leaves other pixels alone. Use it for documents with light backgrounds, not photos.

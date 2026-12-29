@@ -1,5 +1,7 @@
 # Diagnose an extraction result
 
+**English** · [Русский](../ru/guides/visual-debugging.md)
+
 [Start here](../getting-started/quickstart.md) · [Output format](../reference/json-output.md#output-contract) · [Debug report](../reference/debug-report.md#debug-report)
 
 Use a **private working directory**. The trace includes page images and discarded readings. Put `input.pdf` there and run the installed command with a relative path:

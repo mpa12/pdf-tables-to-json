@@ -1,5 +1,7 @@
 # Design decisions
 
+**English** · [Русский](../../ru/development/decisions/README.md)
+
 [Architecture](../architecture.md) describes the current pipeline. These records explain trade-offs that matter when changing it. They summarize existing behavior, not proposals for new features.
 
 | Decision | Why it matters |

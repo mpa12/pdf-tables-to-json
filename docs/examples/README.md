@@ -1,5 +1,7 @@
 # Try two financial reports
 
+**English** · [Русский](../ru/examples/README.md)
+
 [Installation](../getting-started/installation.md) · [JSON format](../reference/json-output.md) · [Visual debugging](../guides/visual-debugging.md)
 
 Each PDF contains two pages from a Russian financial report. The numbers below count from the first PDF page, including the cover, not the printed page labels. Open a file link and use **Download raw file** on GitHub, or run the commands below from the repository root.

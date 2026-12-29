@@ -1,5 +1,7 @@
 # Read text from a scan
 
+**English** · [Русский](../ru/guides/text-layer.md)
+
 [Start here](../getting-started/quickstart.md) · [Architecture](../development/architecture.md) · [Table export](../reference/json-output.md)
 
 For **table values**, run `pdf_extract_tables input.pdf`. It can read a scanned cell next to a cell with selectable text. For a **searchable PDF**, use [the text-layer command](#cli-and-file-api) instead. You do not need to run both.

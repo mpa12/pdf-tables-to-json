@@ -1,5 +1,7 @@
 # Extractor architecture
 
+**English** · [Русский](../ru/development/architecture.md)
+
 [Development guide](README.md) · [Visual overview](../guides/how-it-works.md) · [Design decisions](decisions/README.md) · [C++ integration](../integration/cpp.md) · [Contributing](contributing.md)
 
 Imagine a PDF with a cover page, a digital invoice and a scan of the same invoice. The extractor needs to answer two different questions: **where are the cells, and what is in them?** It finds the borders first. A text layer may be missing, incomplete or in the wrong place, so text alone does not determine the grid.

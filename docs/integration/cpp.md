@@ -1,5 +1,7 @@
 # Embed the extractor in C++
 
+**English** · [Русский](../ru/integration/cpp.md)
+
 [Build from source](../getting-started/installation.md#build-and-runtime-requirements) · [Architecture](../development/architecture.md) · [JSON output](../reference/json-output.md#output-contract)
 
 The package installs programs, not a C++ SDK. Use the source tree if you need per-page results or want to pass images in memory. For a separate process, use the [direct CLI](../reference/cli.md#end-to-end-extraction).

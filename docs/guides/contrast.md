@@ -1,5 +1,7 @@
 # Make faint borders visible
 
+**English** · [Русский](../ru/guides/contrast.md)
+
 [Start here](../getting-started/quickstart.md) · [CLI reference](../reference/cli.md)
 
 If a table disappears on pale paper, first compare files 01, 02 and 03 in the [debug trace](../reference/debug-report.md#trace-files). If a line is present in the grayscale image but missing from the black-and-white image, the brightness cutoff may be hiding it.

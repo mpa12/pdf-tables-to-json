@@ -1,5 +1,7 @@
 # pdf-tables-to-json documentation
 
+**English** · [Русский](ru/README.md)
+
 [Install](getting-started/installation.md) · [Extract your first table](getting-started/quickstart.md) · [Try sample PDFs](examples/README.md) · [FAQ](faq.md)
 
 Start with `pdf_extract_tables input.pdf`. The command prints a JSON array. You don't need to clean the PDF, run OCR separately or write intermediate files.

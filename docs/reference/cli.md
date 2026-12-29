@@ -1,5 +1,7 @@
 # Run the command-line tools
 
+**English** · [Русский](../ru/reference/cli.md)
+
 [Start here](../getting-started/quickstart.md) · [Install a package](../getting-started/installation.md#install-the-cli) · [Embed in C++](../integration/cpp.md) · [Build and test changes](../development/contributing.md)
 
 For a PDF with visible cell borders, start with `pdf_extract_tables`. You do not need to prepare the PDF or create a text layer first. Use the installed command below or [run it in Docker](../getting-started/installation.md#docker).
